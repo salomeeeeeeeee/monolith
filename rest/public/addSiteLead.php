@@ -21,6 +21,8 @@
  *
  * იგივე განაცხადის ხელახლა გამოგზავნა ახალ დილს არ ქმნის: lead_id-ით (საიტის ბაზის ID), ან მის
  * გარეშე - იგივე კონტაქტი + ფორმა + პროდუქტი SITE_LEAD_DEDUP_MINUTES წუთში.
+ * ერთ კლიენტზე ორი მიმდინარე (in progress) დილი არ იქმნება: თუ ამ ნომრის/ელფოსტის კონტაქტს უკვე აქვს
+ * მიმდინარე დილი (ნებისმიერი წყაროდან), განაცხადი იმ დილს ემატება კომენტარად და მის პასუხისმგებელს ეცნობება.
  * "test": true - დილი იქმნება, მაგრამ არავისზე ნაწილდება (რჩება ინტეგრაციის მომხმარებელზე).
  *
  * ველები - ბრტყელი JSON, ან crm.lead.add-ის ფორმატი {"fields": {...}} (სახელები რეგისტრს არ აქცევს ყურადღებას):
@@ -557,6 +559,71 @@ function siteLeadRecentDuplicate($contactId, $sourceDescription, $productText)
     return 0;
 }
 
+/**
+ * კლიენტის მიმდინარე (in progress, STAGE_SEMANTIC_ID = P) დილი - ნებისმიერი წყაროდან და ნებისმიერ ეტაპზე
+ * (Leads, რეზერვაცია, ხელშეკრულება...). კონტაქტი ან მთავარია დილზე, ან დამატებით არის მიბმული.
+ * აბრუნებს ბოლოს შექმნილს: ['ID', 'ASSIGNED_BY_ID', ...] ან null.
+ */
+function siteLeadFindOpenDeal(array $contactIds)
+{
+    $contactIds = array_values(array_unique(array_filter(array_map('intval', $contactIds))));
+    if (empty($contactIds)) {
+        return null;
+    }
+
+    $dealIds = [];
+    $res = \Bitrix\Crm\Binding\DealContactTable::getList([
+        'select' => ['DEAL_ID'],
+        'filter' => ['@CONTACT_ID' => $contactIds],
+    ]);
+    while ($row = $res->fetch()) {
+        $dealIds[(int)$row['DEAL_ID']] = true;
+    }
+
+    $filters = [['CONTACT_ID' => $contactIds]];
+    if (!empty($dealIds)) {
+        $filters[] = ['ID' => array_keys($dealIds)];
+    }
+
+    $found = null;
+    foreach ($filters as $filter) {
+        $res = CCrmDeal::GetListEx(
+            ['ID' => 'DESC'],
+            $filter + ['STAGE_SEMANTIC_ID' => 'P', 'CHECK_PERMISSIONS' => 'N'],
+            false,
+            ['nTopCount' => 1],
+            ['ID', 'TITLE', 'STAGE_ID', 'ASSIGNED_BY_ID', SITE_LEAD_F_PRODUCT, SITE_LEAD_F_LINK]
+        );
+        $row = $res->Fetch();
+        if ($row && (!$found || (int)$row['ID'] > (int)$found['ID'])) {
+            $found = $row;
+        }
+    }
+
+    return $found;
+}
+
+/** მიმდინარე დილის პასუხისმგებელს ეცნობება, რომ კლიენტმა საიტიდან ახალი განაცხადი გამოაგზავნა. */
+function siteLeadNotifyAssigned($dealId, $assignedById, $text)
+{
+    if ((int)$assignedById <= 0 || (int)$assignedById === SITE_LEAD_ASSIGNED_BY_ID || !CModule::IncludeModule('im')) {
+        return;
+    }
+    try {
+        CIMNotify::Add([
+            'TO_USER_ID'     => (int)$assignedById,
+            'FROM_USER_ID'   => 0,
+            'NOTIFY_TYPE'    => IM_NOTIFY_SYSTEM,
+            'NOTIFY_MODULE'  => 'crm',
+            'NOTIFY_EVENT'   => 'changeAssignedBy',
+            'NOTIFY_TAG'     => 'SITE_LEAD|DEAL|' . (int)$dealId . '|' . time(),
+            'NOTIFY_MESSAGE' => $text . ' [url=/crm/deal/details/' . (int)$dealId . '/]დილი #' . (int)$dealId . '[/url]',
+        ]);
+    } catch (\Throwable $e) {
+        // შეტყობინების შეცდომამ პასუხი არ უნდა ჩააგდოს
+    }
+}
+
 /** ახლად შექმნილი კონტაქტი დილის პასუხისმგებელზე (BP 86-ის შემდეგ); აბრუნებს დილის პასუხისმგებელს. */
 function siteLeadSyncContactAssigned($dealId, $contactId, $syncContact)
 {
@@ -728,12 +795,20 @@ if (!$USER->IsAuthorized()) {
 
 $contactCreated = false;
 $contactId = 0;
+$clientContactIds = []; // ყველა კონტაქტი ამ ნომრით/ელფოსტით - მიმდინარე დილის მოსაძებნად
 if ($phone !== '') {
     $phoneMatches = siteLeadFindContactIdsByPhone($phone);
     $contactId = $phoneMatches ? $phoneMatches[0] : 0;
+    $clientContactIds = $phoneMatches;
 }
-if ($contactId <= 0 && $email !== '') {
-    $contactId = siteLeadFindContactIdByEmail($email);
+if ($email !== '') {
+    $emailContactId = siteLeadFindContactIdByEmail($email);
+    if ($contactId <= 0) {
+        $contactId = $emailContactId;
+    }
+    if ($emailContactId > 0) {
+        $clientContactIds[] = $emailContactId;
+    }
 }
 
 if ($contactId > 0) {
@@ -824,6 +899,48 @@ $commentLines = array_filter([
     $createdAt !== '' ? 'გაგზავნის დრო საიტზე: ' . $createdAt : '',
 ], 'strlen');
 $commentsText = implode("\n", $commentLines);
+
+// ── Client already has an in-progress deal: no second deal ──────────────
+// განაცხადი მიმდინარე დილს ემატება (ტაიმლაინის კომენტარი + პასუხისმგებლის შეტყობინება),
+// ცარიელი ბინის/ბმულის ველები ივსება; BP 86 არ ეშვება - დილი თავის მენეჯერზე რჩება.
+
+$openDeal = $contactCreated ? null : siteLeadFindOpenDeal($clientContactIds);
+if ($openDeal) {
+    $openDealId = (int)$openDeal['ID'];
+
+    $openDealUpdate = [];
+    if ($productText !== '' && trim((string)($openDeal[SITE_LEAD_F_PRODUCT] ?? '')) === '') {
+        $openDealUpdate[SITE_LEAD_F_PRODUCT] = $productText;
+    }
+    if ($link !== '' && preg_match('~^https?://~i', $link) && trim((string)($openDeal[SITE_LEAD_F_LINK] ?? '')) === '') {
+        $openDealUpdate[SITE_LEAD_F_LINK] = mb_substr($link, 0, 500);
+    }
+    if (!empty($openDealUpdate)) {
+        $dealUpdater = new CCrmDeal(false);
+        $dealUpdater->Update($openDealId, $openDealUpdate, true, true, [
+            'DISABLE_USER_FIELD_CHECK' => true,
+            'CURRENT_USER'             => SITE_LEAD_ASSIGNED_BY_ID,
+        ]);
+    }
+
+    siteLeadAddTimelineComment($openDealId, "კლიენტმა საიტიდან ხელახლა გამოაგზავნა განაცხადი (ახალი დილი არ შეიქმნა, რადგან ეს დილი მიმდინარეა)\n" . $commentsText);
+    siteLeadNotifyAssigned(
+        $openDealId,
+        (int)$openDeal['ASSIGNED_BY_ID'],
+        'კლიენტმა საიტიდან ახალი განაცხადი გამოაგზავნა (' . $formLabel . ($productText !== '' ? ': ' . $productText : '') . ') - დაემატა მიმდინარე'
+    );
+
+    siteLeadRespond([
+        'status'       => 200,
+        'message'      => 'Client already has an in-progress deal, request added to it',
+        'result'       => $openDealId,
+        'dealId'       => $openDealId,
+        'contactId'    => $contactId,
+        'created'      => false,
+        'assignedById' => (int)$openDeal['ASSIGNED_BY_ID'],
+        'test'         => $isTest,
+    ], 200, $openDealId);
+}
 
 $dealTitle = ($isTest ? 'TEST - ' : '') . SITE_LEAD_TITLE_PREFIX . $formLabel . ' - '
     . ($displayName !== '' ? $displayName : ($phone !== '' ? $phone : $email));

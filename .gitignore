@@ -18,3 +18,9 @@ local/php_interface/site_lead_secret.php
 
 # Inex SMS token (local/php_interface/inex_sms.php) - only on the server
 local/php_interface/inex_sms_secret.php
+
+# local tooling / IDE / AI agent files
+.playwright-mcp/
+.idea/
+.claude/
+AGENTS.md
