@@ -17,7 +17,7 @@ $parseId = static function ($value): int {
 
 $dealId  = $parseId($root->GetVariable('dealID'));
 $groupId = $parseId($root->GetVariable('GroupID'));
-$adminId = $parseId($root->GetVariable('AdminID')); // BP name: boloosVisacUndaDaewerosImIUzerisID
+// AdminID (BP ცვლადი boloosVisacUndaDaewerosImIUzerisID) აღარ გამოიყენება: დილი სეილებში ტრიალებს (2026-12-03)
 $targetStage = trim((string)$root->GetVariable('TargetStageID'));
 if ($targetStage === '') {
     $targetStage = 'NEW';
@@ -138,7 +138,6 @@ try {
     $root->WriteToTrackingService(
         'Debug: deal=' . $dealId
         . ' group=' . $groupId
-        . ' admin=' . $adminId
         . ' stage=' . $rawStage
         . ' current=' . $currentResponsible
         . ' groupUsers=[' . implode(',', $groupUserIds) . ']'
@@ -152,125 +151,20 @@ try {
         return;
     }
 
-    // 8 იუზერი ამოიწურა → ადმინს კომენტარი/ნოტიფი და ლუპის გაჩერება
+    // ჯგუფის ყველა წევრმა ჩაიარა -> ახალი წრე: დილი სეილებში ტრიალებს, სანამ "ახალ" ეტაპზეა.
+    // ბოლოს ადმინზე (AdminID) აღარ გადადის და შეტყობინებაც აღარ მიდის (2026-12-03).
     if (empty($candidateIds)) {
-        $root->SetVariable('ReassignHistory', implode(',', $usedIds));
-        $root->SetVariable('StopLoop', 'Y');
-
-        $commentText = 'ავტომატური გადანაწილება დასრულდა. ჯგუფის ყველა წევრი უკვე გამოყენებულია.'
-            . ' History: ' . implode(',', $usedIds);
-
-        if ($adminId > 0) {
-            $commentId = 0;
-            $notifyOk = false;
-            $assignOk = false;
-            $errors = [];
-
-            // ბოლოს ადმინზე გადაწერა
-            if ($currentResponsible !== $adminId) {
-                $dealEntity = new \CCrmDeal(false);
-                $assignFields = ['ASSIGNED_BY_ID' => $adminId];
-                $assignOk = (bool)$dealEntity->Update(
-                    $dealId,
-                    $assignFields,
-                    true,
-                    true,
-                    [
-                        'REGISTER_SONET_EVENT' => true,
-                        'ENABLE_SYSTEM_EVENT_ADD' => true,
-                    ]
-                );
-                if (!$assignOk) {
-                    $errors[] = 'Assign failed: ' . $dealEntity->LAST_ERROR;
-                }
-            } else {
-                $assignOk = true;
-            }
-            if ($assignOk) {
-                $syncContactResponsible($deal, $adminId);
-            }
-
-            // ტაიმლაინის კომენტარი + მენტშენი ადმინზე (ნოტიფისთვის)
-            $adminName = 'Admin';
-            $adminRow = \CUser::GetByID($adminId)->Fetch();
-            if (is_array($adminRow)) {
-                $adminName = trim(($adminRow['NAME'] ?? '') . ' ' . ($adminRow['LAST_NAME'] ?? ''));
-                if ($adminName === '') {
-                    $adminName = (string)($adminRow['LOGIN'] ?? 'Admin');
-                }
-            }
-            $timelineText = '[USER=' . $adminId . ']' . $adminName . '[/USER], ' . $commentText;
-
-            if (class_exists('\Bitrix\Crm\Timeline\CommentEntry')) {
-                try {
-                    $commentId = (int)\Bitrix\Crm\Timeline\CommentEntry::create([
-                        'TEXT' => $timelineText,
-                        'AUTHOR_ID' => $adminId,
-                        'BINDINGS' => [
-                            [
-                                'ENTITY_TYPE_ID' => \CCrmOwnerType::Deal,
-                                'ENTITY_ID' => $dealId,
-                            ],
-                        ],
-                    ]);
-                } catch (\Throwable $commentError) {
-                    $errors[] = 'CommentEntry: ' . $commentError->getMessage();
-                }
-            } else {
-                $errors[] = 'CommentEntry class missing';
-            }
-
-            // fallback: ძველი CRM event კომენტარი
-            if ($commentId <= 0 && class_exists('\CCrmEvent')) {
-                $event = new \CCrmEvent();
-                $eventId = (int)$event->Add([
-                    'ENTITY_TYPE' => \CCrmOwnerType::DealName,
-                    'ENTITY_ID' => $dealId,
-                    'EVENT_TYPE' => 1,
-                    'EVENT_NAME' => 'Auto redistribution finished',
-                    'EVENT_TEXT_1' => $commentText,
-                    'USER_ID' => $adminId,
-                ], false);
-                if ($eventId > 0) {
-                    $commentId = $eventId;
-                } else {
-                    $errors[] = 'CCrmEvent failed';
-                }
-            }
-
-            // პირდაპირი IM შეტყობინება ადმინს
-            if (\Bitrix\Main\Loader::includeModule('im')) {
-                $dealUrl = '/crm/deal/details/' . $dealId . '/';
-                $notifyId = \CIMNotify::Add([
-                    'TO_USER_ID' => $adminId,
-                    'FROM_USER_ID' => $adminId,
-                    'NOTIFY_TYPE' => IM_NOTIFY_SYSTEM,
-                    'NOTIFY_MODULE' => 'crm',
-                    'NOTIFY_EVENT' => 'activity',
-                    'NOTIFY_TAG' => 'CRM_DEAL_REDIST_' . $dealId,
-                    'NOTIFY_MESSAGE' => $commentText . ' <a href="' . $dealUrl . '">Deal #' . $dealId . '</a>',
-                    'NOTIFY_MESSAGE_OUT' => $commentText . ' Deal #' . $dealId,
-                ]);
-                $notifyOk = (int)$notifyId > 0;
-                if (!$notifyOk) {
-                    $errors[] = 'CIMNotify failed';
-                }
-            } else {
-                $errors[] = 'im module missing';
-            }
-
-            $root->WriteToTrackingService(
-                'No candidates left. Admin #' . $adminId
-                . ' assign=' . ($assignOk ? 'Y' : 'N')
-                . ' comment=' . $commentId
-                . ' notify=' . ($notifyOk ? 'Y' : 'N')
-                . ($errors ? (' errors=' . implode('; ', $errors)) : '')
-            );
-        } else {
-            $root->WriteToTrackingService('No candidates left. AdminID ცარიელია — კომენტარი ვერ დაიწერა.');
+        $usedIds = $currentResponsible > 0 ? [$currentResponsible] : [];
+        $candidateIds = array_values(array_diff($groupUserIds, $usedIds));
+        $root->WriteToTrackingService(
+            'ჯგუფის ყველა წევრმა ჩაიარა, ახალი წრე. candidates=[' . implode(',', $candidateIds) . ']'
+        );
+        if (empty($candidateIds)) {
+            // ჯგუფში მხოლოდ მიმდინარე პასუხისმგებელია - რჩება მასთან, ლუპი გრძელდება
+            $root->SetVariable('ReassignHistory', implode(',', $usedIds));
+            $root->SetVariable('StopLoop', 'N');
+            return;
         }
-
-        return;
     }
 
     $nextResponsible = $candidateIds[array_rand($candidateIds)];
