@@ -3,12 +3,13 @@
  * აგენტების მოდული (/custom/agents/) - marketplace აპლიკაცია #1 "Agents Module"
  * (/local/localApps/agents-module/) ჩვეულებრივ გვერდად, აპლიკაციის გარეშე.
  *
- * წვდომა: ადმინები + AGENTS_MODULE_USER_IDS (აპლიკაციის ACCESS იყო U9, U12).
+ * წვდომა: ადმინები + AGENTS_MODULE_USER_IDS (აპლიკაციის ACCESS იყო U9, U12). ახალი თანამშრომლის
+ * დასამატებლად მისი ID ამ სიაში ჩაწერე - მენიუს ბმული არ არსებობს, გვერდი პირდაპირ /custom/agents/-ით იხსნება.
  * REST მოთხოვნები api.php-ით მიდის. webhook ბრაუზერში აღარ ჩანს და ინახება credentials.php-ში,
  * რომელიც git-ში არ არის (რეპო საჯაროა). ნიმუში: credentials.example.php
  */
 
-const AGENTS_MODULE_USER_IDS = [9, 12]; // ნუკი პაიჭაძე, ლევან არქანია
+const AGENTS_MODULE_USER_IDS = [9, 12, 130]; // ნუკი პაიჭაძე, ლევან არქანია, თამარ რუსიშვილი
 
 function agentsModuleCanAccess()
 {
