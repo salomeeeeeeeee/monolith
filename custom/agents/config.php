@@ -3,13 +3,14 @@
  * აგენტების მოდული (/custom/agents/) - marketplace აპლიკაცია #1 "Agents Module"
  * (/local/localApps/agents-module/) ჩვეულებრივ გვერდად, აპლიკაციის გარეშე.
  *
- * წვდომა: ადმინები + AGENTS_MODULE_USER_IDS (აპლიკაციის ACCESS იყო U9, U12). ახალი თანამშრომლის
- * დასამატებლად მისი ID ამ სიაში ჩაწერე - მენიუს ბმული არ არსებობს, გვერდი პირდაპირ /custom/agents/-ით იხსნება.
+ * წვდომა: ადმინები + მომხმარებლების ჯგუფი "აგენტების მოდული" (STRING_ID AGENTS_MODULE, ID 28),
+ * რომელიც ინტერფეისიდან იმართება - ახალი თანამშრომლის დასამატებლად კოდი არ იცვლება.
+ * მენიუს ბმული არ არსებობს, გვერდი პირდაპირ /custom/agents/-ით იხსნება.
  * REST მოთხოვნები api.php-ით მიდის. webhook ბრაუზერში აღარ ჩანს და ინახება credentials.php-ში,
  * რომელიც git-ში არ არის (რეპო საჯაროა). ნიმუში: credentials.example.php
  */
 
-const AGENTS_MODULE_USER_IDS = [9, 12, 130]; // ნუკი პაიჭაძე, ლევან არქანია, თამარ რუსიშვილი
+const AGENTS_MODULE_GROUP_CODE = 'AGENTS_MODULE';
 
 function agentsModuleCanAccess()
 {
@@ -17,7 +18,23 @@ function agentsModuleCanAccess()
     if (!is_object($USER) || !$USER->IsAuthorized()) {
         return false;
     }
-    return $USER->IsAdmin() || in_array((int)$USER->GetID(), AGENTS_MODULE_USER_IDS, true);
+    if ($USER->IsAdmin()) {
+        return true;
+    }
+    // წევრობა ბაზიდან და არა სესიიდან: ჯგუფში დამატება/ამოღება მაშინვე მოქმედებს, ხელახლა შესვლის გარეშე.
+    // ჯგუფი თუ არ არსებობს ან გამორთულია - მხოლოდ ადმინები.
+    $now = new \Bitrix\Main\Type\DateTime();
+    return (bool)\Bitrix\Main\UserGroupTable::getList([
+        'select' => ['USER_ID'],
+        'filter' => [
+            '=USER_ID' => (int)$USER->GetID(),
+            '=GROUP.STRING_ID' => AGENTS_MODULE_GROUP_CODE,
+            '=GROUP.ACTIVE' => 'Y',
+            ['LOGIC' => 'OR', '=DATE_ACTIVE_FROM' => null, '<=DATE_ACTIVE_FROM' => $now],
+            ['LOGIC' => 'OR', '=DATE_ACTIVE_TO' => null, '>=DATE_ACTIVE_TO' => $now],
+        ],
+        'limit' => 1,
+    ])->fetch();
 }
 
 /** incoming webhook-ის URL ბოლო "/"-ით; ცარიელი სტრიქონი, თუ credentials.php არ არის. */
