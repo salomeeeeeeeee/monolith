@@ -1833,6 +1833,19 @@ if (!function_exists('bankBogIsActiveMergeStage')) {
     }
 }
 
+/** დილის კონტაქტის პირადი ნომერი (კონტაქტის ბარათის ველი); კონტაქტის ან ნომრის გარეშე - ცარიელი. */
+if (!function_exists('bankBogContactPersonalId')) {
+    function bankBogContactPersonalId($contactId)
+    {
+        $contactId = (int)$contactId;
+        if ($contactId <= 0) {
+            return '';
+        }
+        $rows = bankBogGetContactsByFilter(['ID' => $contactId], ['ID', BANK_C_PERSONAL_ID]);
+        return $rows ? bankBogUfValue($rows[0][BANK_C_PERSONAL_ID] ?? '') : '';
+    }
+}
+
 /**
  * დილიდან აღებული ველები, რომლებიც გადახდას (ლისტი 23) ეწერება: ბანკის გატარებისას და ხელით შექმნილზე (bankBogFillPaymentFromDeal).
  */
@@ -1855,6 +1868,7 @@ if (!function_exists('bankBogPaymentDealProps')) {
             // დანარჩენი გადახდების მსგავსად დილის ვალუტა იწერება; ბანკის ვალუტა ამონაწერშია
             'CURRENCY' => trim((string)($deal['CURRENCY_ID'] ?? '')) ?: bankBogDealCurrencyLabel($deal),
             'FULL_NAME' => $fullName,
+            'PERSONAL_ID' => bankBogContactPersonalId($deal['CONTACT_ID'] ?? 0),
             'xelshNum' => bankBogUfValue($deal[BANK_D_CONTRACT_NUM] ?? ''),
         ];
     }
