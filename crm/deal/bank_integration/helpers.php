@@ -2050,6 +2050,64 @@ if (!function_exists('bankBogFillPaymentFromDeal')) {
 }
 
 /**
+ * გადახდას (ლისტი 23) დილი შეუცვალეს (მაგ. ჩარიცხვა შეცდომით სხვა პროექტის დილზე მიება და მერე გადაიტანეს):
+ * დილიდან აღებული ველები (DEAL_ID, პროექტი, კორპუსი, ბინა, სართული, ხელშეკრულება, კლიენტი...) ახალი დილიდან გადაიწერება.
+ * DEAL_ID = დილი, რომლიდანაც ველები ბოლოს ჩაიწერა; DEAL მისგან განსხვავდება - ველები ძველი დილისაა.
+ * ცარიელ DEAL_ID-ს არ ეხება: ახალ ხელით შექმნილ გადახდას BP #84 ავსებს (bankBogFillPaymentFromDeal, მხოლოდ ცარიელ ველებს).
+ * თანხა, თარიღი, კურსი, კომენტარი და სახელი (NAME) არ იცვლება.
+ *
+ * იძახებს local/php_interface/payment_deal_sync.php (გადახდის შენახვისას); ძველებზე ერთჯერადად გაეშვა 2026-12-08.
+ * $write = false - მხოლოდ აბრუნებს, რა ჩაიწერებოდა.
+ *
+ * @return array ჩასაწერი ველები ('' = გასასუფთავებელი), ცარიელი - თუ შესაცვლელი არაფერია
+ */
+if (!function_exists('bankBogSyncPaymentDeal')) {
+    function bankBogSyncPaymentDeal($elementId, $write = true)
+    {
+        $elementId = (int)$elementId;
+        if ($elementId <= 0 || !bankBogEnsureModules()) {
+            return [];
+        }
+        $rows = bankBogGetElements(['IBLOCK_ID' => BANK_BOG_PAYMENT_IBLOCK, 'ID' => $elementId], null, ['ID' => 'DESC'], 1);
+        if (empty($rows)) {
+            return [];
+        }
+        $row = $rows[0];
+
+        $dealId = (int)bankBogNormalizeDealId(bankBogUfValue($row['DEAL'] ?? ''));
+        $writtenFor = (int)bankBogUfValue($row['DEAL_ID'] ?? '');
+        if ($dealId <= 0 || $writtenFor <= 0 || $dealId === $writtenFor) {
+            return [];
+        }
+        $deal = bankBogLoadDealForPayment($dealId);
+        if (!$deal) {
+            return [];
+        }
+
+        $want = bankBogPaymentDealProps($deal);
+        // დილს კლიენტი არ აქვს: ბანკის გატარების მსგავსად გამგზავნის / არსებული სახელი რჩება
+        if ((string)$want['FULL_NAME'] === '') {
+            unset($want['FULL_NAME']);
+        }
+
+        $set = [];
+        foreach ($want as $code => $value) {
+            if ((string)$value !== bankBogUfValue($row[$code] ?? '')) {
+                $set[$code] = (string)$value;
+            }
+        }
+        if ($write && $set) {
+            $values = [];
+            foreach ($set as $code => $value) {
+                $values[$code] = $value === '' ? false : $value;
+            }
+            CIBlockElement::SetPropertyValuesEx($elementId, BANK_BOG_PAYMENT_IBLOCK, $values);
+        }
+        return $set;
+    }
+}
+
+/**
  * ამონაწერის ნაწილი აბონირებაზე: გადახდა "აბონირების გადახდების" სიაში (₾), ლისტ 23-ში არა.
  * დარჩენილ აბონირებაზე მეტის შემოწმება bankBogProcessMergePost-შია (ამონაწერის ყველა ხაზი ერთად).
  */

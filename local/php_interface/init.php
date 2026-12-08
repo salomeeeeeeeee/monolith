@@ -24,6 +24,9 @@ require_once __DIR__ . '/subscription_fee.php';
 // გადახდების სია (23): ღილაკი «Excel (რიცხვებით)» სიის თავში
 require_once __DIR__ . '/payments_export_button.php';
 
+// გადახდების სია (23): დილის შეცვლისას პროექტი / ბინა / ხელშეკრულება და სხვა დილის ველები ახალი დილიდან განახლდება
+require_once __DIR__ . '/payment_deal_sync.php';
+
 // ჯავშნის ვადის გაგრძელება: ერთ რეზერვაციაზე მხოლოდ ერთხელ + გაგრძელებული ჯავშნის ვადის ამოწურვა (agent)
 require_once __DIR__ . '/reservation_extension.php';
 
