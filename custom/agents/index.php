@@ -2785,6 +2785,8 @@ if (!agentsModuleCanAccess()) {
         setBitrixStatus('err', error.message || 'Bitrix24 კავშირი ვერ დამყარდა');
       }
       await projectsPromise;
+      // დილები შეიძლება პროექტების სიაზე ადრე ჩაიტვირთა - სახელები ხელახლა მოდულის პროექტებზე
+      reportDeals.forEach(d => { d.project = canonicalProjectName(d.project); });
       currentUserIsAdmin = await adminPromise;
       refresh();
       initTabs();
@@ -3223,11 +3225,16 @@ if (!agentsModuleCanAccess()) {
       const el = $('report-filter-project');
       if (!el) return;
       const current = el.value;
-      const fromDeals = [...new Set(reportDeals.map(d => d.project).filter(Boolean))];
-      const fromProjects = getProjectNames();
-      const projects = [...new Set([...fromDeals, ...fromProjects])].sort((a, b) => a.localeCompare(b, 'ka'));
+      // თითო პროექტი ერთხელ: მოდულის სახელი უპირატესია, დილის სხვაგვარად დაწერილი ("Green city") არ მეორდება
+      const byKey = new Map();
+      [...getProjectNames(), ...reportDeals.map(d => d.project)].forEach(name => {
+        const key = projectKey(name);
+        if (key && !byKey.has(key)) byKey.set(key, String(name).trim());
+      });
+      const projects = [...byKey.values()].sort((a, b) => a.localeCompare(b, 'ka'));
       el.innerHTML = `<option value="">ყველა</option>${projects.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}`;
-      if (current && projects.includes(current)) el.value = current;
+      const keep = current ? projects.find(p => projectKey(p) === projectKey(current)) : '';
+      if (keep) el.value = keep;
     }
 
     function unwrapCrmValue(value) {
@@ -3269,6 +3276,19 @@ if (!agentsModuleCanAccess()) {
       return left === right || left.includes(right) || right.includes(left);
     }
 
+    // პროექტის სახელი შედარებისთვის: დილებში "Green city"/"Ethno city" წერია, მოდულში "Green City"/"Ethno City"
+    function projectKey(name) {
+      return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
+
+    // დილის პროექტი რეპორტში მოდულის პროექტის სახელით, თუ ემთხვევა
+    function canonicalProjectName(name) {
+      const raw = String(name || '').trim();
+      const key = projectKey(raw);
+      const match = key ? projects.find(p => projectKey(p.name) === key) : null;
+      return match ? match.name : raw;
+    }
+
     function getContractsForProject(project, { activeOnly = true } = {}) {
       const key = String(project || '').trim();
       if (!key) return [];
@@ -3277,10 +3297,23 @@ if (!agentsModuleCanAccess()) {
       return contracts.filter(c => c.project === key);
     }
 
+    // დილის ბროკერის ველში სააგენტო სახელით ირჩევა და დუბლიკატები დამალულია (crm.entity.editor),
+    // ამიტომ დილი ხშირად სააგენტოს სხვა პროექტის ჩანაწერზეა მიბმული. საკომისიო პროექტის მიხედვით
+    // განსხვავდება, ამიტომ ვიღებთ იმავე სააგენტოს ჩანაწერს დილის პროექტზე (ჯერ აქტიურს).
+    function contractForDealProject(linked, dealProject) {
+      const key = projectKey(dealProject);
+      if (!linked || !key || projectKey(linked.project) === key) return linked;
+      const agentKey = getAgentKey(linked);
+      const same = contracts.filter(c => getAgentKey(c) === agentKey && projectKey(c.project) === key);
+      return same.find(c => c.active !== false) || same[0] || linked;
+    }
+
     function resolveAgentContract(deal, agentLookup) {
       const F = BITRIX_CRM_CONFIG.dealFields;
       const agentId = String(unwrapCrmValue(deal[F.agentLink]) || '').trim();
-      if (agentId && agentLookup.has(agentId)) return agentLookup.get(agentId);
+      if (agentId && agentLookup.has(agentId)) {
+        return contractForDealProject(agentLookup.get(agentId), deal[F.project]);
+      }
 
       // ბროკერის ველი ცარიელია — პროექტით ავტომატურად არ ვარჩევთ
       if (!agentId) return null;
@@ -3668,7 +3701,7 @@ if (!agentsModuleCanAccess()) {
 
     function bitrixDealToReportDeal(deal, contactMap, agentLookup, paymentTotals, agentCommissionPaid, companyMap = {}) {
       const F = BITRIX_CRM_CONFIG.dealFields;
-      const project = String(deal[F.project] || '').trim();
+      const project = canonicalProjectName(deal[F.project]);
       const agentTerms = resolveAgentTerms(deal, agentLookup);
       const agency = agentTerms.agency || resolveAgencyName(deal, agentLookup);
       const commission = agentTerms.commission;
@@ -4204,7 +4237,7 @@ if (!agentsModuleCanAccess()) {
       return reportDeals.filter(d => {
         if (from && d.signedDate < from) return false;
         if (to && d.signedDate > to) return false;
-        if (project && d.project !== project) return false;
+        if (project && projectKey(d.project) !== projectKey(project)) return false;
         if (agency && !d.agency.toLowerCase().includes(agency)) return false;
         if (client && !(d.client || '').toLowerCase().includes(client)) return false;
         return true;
