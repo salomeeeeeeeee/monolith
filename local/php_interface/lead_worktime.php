@@ -202,3 +202,96 @@ function monolithLeadWorkTimeAgent()
     CTimeZone::Enable();
     return "monolithLeadWorkTimeAgent();";
 }
+
+// ── ლიდი ნუკიზე არ რჩება (2026-12-08) ───────────────────────────────────
+// 3 დეკემბრამდე BP 86 რიგის ბოლოს დილს ნუკი პაიჭაძეზე წერდა და ლიდი მასთან "Leads" ეტაპზე იჭედებოდა.
+// კლიენტი ხელახლა თუ მოწერს (Dailo / საიტი) და მისი ლიდი ჯერ კიდევ ასეა, ლიდი თავიდან შედის სეილების რიგში (BP 86).
+// ნუკის მიერ თავად შექმნილი დილები (მაგ. შემომავალი ზარი) მასთან რჩება.
+
+const MONOLITH_LEAD_NOT_ASSIGNEES = [9];   // ნუკი პაიჭაძე
+
+/** დილზე BP 86 (ან MONOLITH_LEAD_BP_IDS-იდან რომელიმე) ახლა მუშაობს? */
+function monolithLeadDistributionRunning($dealId)
+{
+    global $DB;
+    $row = $DB->Query(
+        "SELECT s.ID FROM b_bp_workflow_state s JOIN b_bp_workflow_instance i ON i.ID = s.ID"
+        . " WHERE s.DOCUMENT_ID = 'DEAL_" . (int)$dealId . "'"
+        . " AND s.WORKFLOW_TEMPLATE_ID IN (" . implode(',', array_map('intval', MONOLITH_LEAD_BP_IDS)) . ")"
+        . " LIMIT 1"
+    )->Fetch();
+    return (bool)$row;
+}
+
+/**
+ * დილის კონტაქტი ახალ პასუხისმგებელზე - მხოლოდ თუ კონტაქტი დილთან ერთად შეიქმნა
+ * (იგივე შემქმნელი, დილამდე მაქს. 2 წუთით ადრე), როგორც BP 86-ის კოდშია. ადრე არსებული კონტაქტი არ იცვლება.
+ */
+function monolithLeadSyncContact(array $deal, $responsibleId)
+{
+    $contactId = (int)($deal['CONTACT_ID'] ?? 0);
+    $responsibleId = (int)$responsibleId;
+    if ($contactId <= 0 || $responsibleId <= 0) {
+        return;
+    }
+    $contact = CCrmContact::GetListEx([], ['ID' => $contactId, 'CHECK_PERMISSIONS' => 'N'], false, ['nTopCount' => 1],
+        ['ID', 'ASSIGNED_BY_ID', 'CREATED_BY_ID', 'DATE_CREATE'])->Fetch();
+    if (!$contact || (int)$contact['ASSIGNED_BY_ID'] === $responsibleId) {
+        return;
+    }
+    $contactCreatedAt = (int)MakeTimeStamp((string)$contact['DATE_CREATE']);
+    $dealCreatedAt    = (int)MakeTimeStamp((string)($deal['DATE_CREATE'] ?? ''));
+    $createdTogether  = $contactCreatedAt > 0 && $dealCreatedAt > 0
+        && (int)$contact['CREATED_BY_ID'] === (int)($deal['CREATED_BY_ID'] ?? -1)
+        && $dealCreatedAt >= $contactCreatedAt
+        && ($dealCreatedAt - $contactCreatedAt) <= 120;
+    if (!$createdTogether) {
+        return;
+    }
+    $fields = ['ASSIGNED_BY_ID' => $responsibleId];
+    $updater = new CCrmContact(false);
+    $updater->Update($contactId, $fields, true, true, [
+        'DISABLE_USER_FIELD_CHECK' => true,
+        'REGISTER_SONET_EVENT'     => false,
+    ]);
+}
+
+/**
+ * "Leads" ეტაპზე ნუკიზე (MONOLITH_LEAD_NOT_ASSIGNEES) დარჩენილი ლიდი თავიდან სეილების რიგში: BP 86 ეშვება
+ * (პირველი მენეჯერი მორიგეობით, მერე ყოველ 12 სამუშაო საათში სხვა). აბრუნებს ახალ პასუხისმგებელს, 0 - თუ არაფერი შეიცვალა.
+ */
+function monolithLeadRequeue($dealId)
+{
+    $dealId = (int)$dealId;
+    if ($dealId <= 0 || !CModule::IncludeModule('crm') || !CModule::IncludeModule('bizproc')) {
+        return 0;
+    }
+    $select = ['ID', 'CATEGORY_ID', 'STAGE_ID', 'ASSIGNED_BY_ID', 'CREATED_BY_ID', 'CONTACT_ID', 'DATE_CREATE'];
+    $deal = CCrmDeal::GetListEx([], ['ID' => $dealId, 'CHECK_PERMISSIONS' => 'N'], false, ['nTopCount' => 1], $select)->Fetch();
+    $assignedId = (int)($deal['ASSIGNED_BY_ID'] ?? 0);
+    if (!$deal
+        || (int)$deal['CATEGORY_ID'] !== 0
+        || (string)$deal['STAGE_ID'] !== 'NEW'
+        || !in_array($assignedId, MONOLITH_LEAD_NOT_ASSIGNEES, true)
+        || (int)$deal['CREATED_BY_ID'] === $assignedId
+        || monolithLeadDistributionRunning($dealId)
+    ) {
+        return 0;
+    }
+
+    $errors = [];
+    try {
+        CBPDocument::StartWorkflow((int)MONOLITH_LEAD_BP_IDS[0], ['crm', 'CCrmDocumentDeal', 'DEAL_' . $dealId], [], $errors);
+    } catch (\Throwable $e) {
+        return 0;
+    }
+
+    // BP სინქრონულად სრულდება პირველ პაუზამდე: პასუხისმგებელი უკვე შეცვლილია
+    $after = CCrmDeal::GetListEx([], ['ID' => $dealId, 'CHECK_PERMISSIONS' => 'N'], false, ['nTopCount' => 1], ['ID', 'ASSIGNED_BY_ID'])->Fetch();
+    $newId = (int)($after['ASSIGNED_BY_ID'] ?? 0);
+    if ($newId <= 0 || $newId === $assignedId) {
+        return 0;
+    }
+    monolithLeadSyncContact($deal, $newId);
+    return $newId;
+}

@@ -587,6 +587,11 @@ if ($existingDeal) {
         ]);
     }
 
+    // ძველი ლიდი "Leads" ეტაპზე ჯერ კიდევ ნუკიზეა -> თავიდან სეილების რიგში (local/php_interface/lead_worktime.php)
+    if (function_exists('monolithLeadRequeue')) {
+        monolithLeadRequeue($dealId);
+    }
+
     // მხოლოდ ამ მოთხოვნაში შექმნილი კონტაქტი გადადის დილის პასუხისმგებელზე
     $assignedById = leadSyncContactAssignedToDeal($dealId, $contactId, $contactCreated);
 

@@ -924,6 +924,15 @@ if ($openDeal) {
     }
 
     siteLeadAddTimelineComment($openDealId, "კლიენტმა საიტიდან ხელახლა გამოაგზავნა განაცხადი (ახალი დილი არ შეიქმნა, რადგან ეს დილი მიმდინარეა)\n" . $commentsText);
+
+    // ძველი ლიდი "Leads" ეტაპზე ჯერ კიდევ ნუკიზეა -> თავიდან სეილების რიგში (local/php_interface/lead_worktime.php)
+    if (!$isTest && function_exists('monolithLeadRequeue')) {
+        $requeuedTo = monolithLeadRequeue($openDealId);
+        if ($requeuedTo > 0) {
+            $openDeal['ASSIGNED_BY_ID'] = $requeuedTo;
+        }
+    }
+
     siteLeadNotifyAssigned(
         $openDealId,
         (int)$openDeal['ASSIGNED_BY_ID'],
