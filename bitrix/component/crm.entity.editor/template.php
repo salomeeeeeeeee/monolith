@@ -1821,7 +1821,8 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
         var activityTypeOptions = [
             { value: 'ზარი', icon: '📞' },
             { value: 'ოფისში ვიზიტი', icon: '🏢' },
-            { value: 'ონლაინ შეხვედრა', icon: '💻' }
+            { value: 'ონლაინ შეხვედრა', icon: '💻' },
+            { value: 'შეხსენება', icon: '🔔' }
         ];
 
         var setActivityTitleValue = function(titleInput, value) {
