@@ -271,8 +271,8 @@ $regNumberField2 = 'UF_CRM_1782206133733';
 function getDealInfoByIDToolbar2($dealID, $regField) {
     $res = CCrmDeal::GetList(
         ["ID" => "ASC"],
-        ["ID" => $dealID],
-        ["ID", "STAGE_ID", $regField]
+        ["ID" => (int)$dealID, "CHECK_PERMISSIONS" => "N"],
+        ["ID", "STAGE_ID", "CATEGORY_ID", $regField]
     );
     if ($arDeal = $res->Fetch()) return $arDeal;
     return [];
@@ -281,6 +281,15 @@ function getDealInfoByIDToolbar2($dealID, $regField) {
 $deal2       = getDealInfoByIDToolbar2($dealId2, $regNumberField2);
 $newStageId2 = $deal2["STAGE_ID"] ?? "";
 $regNumber2  = trim((string)($deal2[$regNumberField2] ?? ""));
+
+// კლიენტის ცვლილება / ხელშეკრულების გაუქმება — მხოლოდ კატეგორია 2 და მომხმარებელი 3
+$categoryId2    = (int)($deal2["CATEGORY_ID"] ?? 0);
+// CCrmDeal::GetList ყოველთვის არ აბრუნებს CATEGORY_ID-ს — ვიღებთ STAGE_ID-დან (C2:NEW → 2)
+if ($categoryId2 === 0 && preg_match('/^C(\d+):/', $newStageId2, $catMatch2)) {
+    $categoryId2 = (int)$catMatch2[1];
+}
+$currentUserId2 = (int)\Bitrix\Main\Engine\CurrentUser::get()->getId();
+$showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
 ?>
 
 <script>
@@ -288,6 +297,7 @@ $regNumber2  = trim((string)($deal2[$regNumberField2] ?? ""));
     var dealId2    = <?php echo json_encode($dealId2); ?>;
     var stage2     = <?php echo json_encode($newStageId2); ?>;
     var regNumber2 = <?php echo json_encode($regNumber2, JSON_UNESCAPED_UNICODE); ?>;
+    var showClientContractBtns2 = <?php echo $showClientContractBtns2 ? 'true' : 'false'; ?>;
 
     // WON in default pipeline, or C1:WON / C2:WON ... in other pipelines
     var isWon = /(^|:)WON$/.test(stage2 || '');
@@ -351,9 +361,21 @@ $regNumber2  = trim((string)($deal2[$regNumberField2] ?? ""));
                 '<div onclick="openDocsGenerationPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;margin-left:8px;background:linear-gradient(135deg,#e67700,#f08c00);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(230,119,0,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(230,119,0,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(230,119,0,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="1.5" width="12" height="13" rx="1.5" stroke="#fff" stroke-width="1.4"/><line x1="4.5" y1="5" x2="11.5" y2="5" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/><line x1="4.5" y1="7.5" x2="11.5" y2="7.5" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/><line x1="4.5" y1="10" x2="8.5" y2="10" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/></svg>დოკუმენტები</div>'
             );
         }
+
+        // კატეგორია 2 + მომხმარებელი 3: კლიენტის ცვლილება / ხელშეკრულების გაუქმება (ყველა ეტაპზე)
+        if (showClientContractBtns2) {
+            div.dataset.rendered = "1";
+            var ml = div.children.length ? 'margin-left:8px;' : '';
+            div.insertAdjacentHTML("beforeend",
+                '<div onclick="openChangeClientPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;' + ml + 'background:linear-gradient(135deg,#5f3dc4,#9c36b5);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(95,61,196,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(95,61,196,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(95,61,196,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="6" cy="5" r="2.5" stroke="#fff" stroke-width="1.4"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/><path d="M11 4h3.5M13 2.5L14.5 4 13 5.5M14.5 8H11M12.5 6.5L11 8l1.5 1.5" stroke="#fff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>კლიენტის ცვლილება</div>'
+            );
+            div.insertAdjacentHTML("beforeend",
+                '<div onclick="openCancelContractPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;margin-left:8px;background:linear-gradient(135deg,#c92a2a,#f03e3e);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(201,42,42,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(201,42,42,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(201,42,42,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 1.5h7l3 3v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 7.5l4 4M9.5 7.5l-4 4" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></svg>ხელშეკრულების გაუქმება</div>'
+            );
+        }
     }
 
-    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon) {
+    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2) {
         var tries = 0;
         var iv = setInterval(function() {
             tries++;
@@ -523,6 +545,45 @@ $regNumber2  = trim((string)($deal2[$regNumberField2] ?? ""));
         });
 
         popup.show();
+    };
+
+    // კლიენტის ცვლილება — იგივე გვერდი, რაც „მესაკუთრის ცვლილება" (კატ. 2-ზე client რეჟიმში მუშაობს)
+    window.openChangeClientPopup = function() {
+        var url = '/custom/ownerChange/index.php?dealid=' + dealId2;
+        try { localStorage.removeItem('ownerChange:done'); } catch (e) {}
+        if (typeof BX !== 'undefined' && BX.SidePanel) {
+            BX.SidePanel.Instance.open(url, {
+                width: 1080,
+                cacheable: false,
+                allowChangeHistory: false,
+                events: {
+                    // კლიენტი შეიცვალა -> დილის ბარათი განახლდეს
+                    onCloseComplete: function () {
+                        var changed = null;
+                        try { changed = localStorage.getItem('ownerChange:done'); localStorage.removeItem('ownerChange:done'); } catch (e) {}
+                        if (changed) {
+                            window.location.reload();
+                        }
+                    }
+                }
+            });
+        } else {
+            window.open(url, '_blank');
+        }
+    };
+
+    window.openCancelContractPopup = function() {
+        if (typeof BX !== 'undefined' && BX.SidePanel) {
+            BX.SidePanel.Instance.open(
+                location.origin + '/rest/local/api/projects/cancelContract.php?deal_id=' + dealId2,
+                {
+                    width: 800,
+                    cacheable: false,
+                    allowChangeHistory: false,
+                    title: 'ხელშეკრულების გაუქმება'
+                }
+            );
+        }
     };
 
     window.openCalculatorPopup = function() {
