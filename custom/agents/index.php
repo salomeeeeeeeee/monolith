@@ -3867,13 +3867,22 @@ if (!agentsModuleCanAccess()) {
             CATEGORY_ID: BITRIX_CRM_CONFIG.categoryId,
           },
           select: BITRIX_CRM_CONFIG.select,
-          order: { [BITRIX_CRM_CONFIG.dealFields.signedDate]: 'DESC' },
+          // ID საჭიროა: ერთ თარიღზე ბევრი დილია და მხოლოდ თარიღით დალაგებისას გვერდებს შორის
+          // რიგი იცვლება - ზოგი დილი ორჯერ მოდიოდა, ზოგი საერთოდ არა (მაგ. 85292 ორჯერ, 85288 არა)
+          order: { [BITRIX_CRM_CONFIG.dealFields.signedDate]: 'DESC', ID: 'DESC' },
           start,
         });
         if (!Array.isArray(batch) || !batch.length) break;
         items.push(...batch);
         if (batch.length < 50) break;
         start += batch.length;
+      }
+      // ჩატვირთვისას ახალი დილი რომ დაემატოს, გვერდი იწევს - ერთი დილი ერთხელ
+      const seenIds = new Set();
+      for (let i = items.length - 1; i >= 0; i--) {
+        const id = String(items[i].ID);
+        if (seenIds.has(id)) items.splice(i, 1);
+        else seenIds.add(id);
       }
       const contactIds = items.map(d => d.CONTACT_ID).filter(Boolean);
       const companyIds = items.map(d => d.COMPANY_ID).filter(Boolean);
