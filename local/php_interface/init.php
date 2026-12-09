@@ -35,3 +35,6 @@ require_once __DIR__ . '/call_record_access.php';
 
 // ავტომატური SMS-ები კლიენტებს (New Depo): ჯავშანი, გადახდები, ვადაგადაცილება (agent)
 require_once __DIR__ . '/sms_notifications.php';
+
+// კლიენტის ცვლილება (After Sales დილი, კატ. 2): ღილაკი ტულბარში -> /custom/ownerchange/
+require_once __DIR__ . '/owner_change.php';
