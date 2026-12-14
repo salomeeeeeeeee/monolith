@@ -12,7 +12,7 @@
  *     3) იწყებს BP 102-ს
  *   BP 102:
  *     1) PHP კოდი: აქვს თუ არა დილს უკვე After Sales დილი (კატ. 2, UF_CRM_1796377659 = ამ დილის ID) -> ცვლადი hasAS (Y/N)
- *     2) hasAS = N -> დილის ასლი After Sales ვორონკაში (C2:NEW, სათაური "... (Copy)").
+ *     2) hasAS = N -> დილის ასლი After Sales ვორონკაში (C2:NEW, სათაური იგივე, "(Copy)"-ის გარეშე, 2026-12-14-დან).
  *        ასლს UF_CRM_1796377659 გაყიდული დილიდან გადაყვება, ასე იბმება After Sales დილი გაყიდულზე.
  *        hasAS = Y -> არაფერი: ერთ გაყიდულ დილზე ერთი After Sales დილი (გაყიდვის ხელახლა დადასტურებისას
  *        ადრე მეორე ასლი იქმნებოდა).
@@ -73,7 +73,7 @@ $template = [[
                             'Type'       => 'CrmCopyDealActivity',
                             'Name'       => 'A73705_38490_24588_98931',
                             'Properties' => [
-                                'DealTitle'     => '{=Document:TITLE} (Copy)',
+                                'DealTitle'     => '{=Document:TITLE}',
                                 'CategoryId'    => 2,
                                 'StageId'       => 'C2:NEW',
                                 'Responsible'   => [],
