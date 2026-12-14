@@ -16,6 +16,8 @@
  *        ასლს UF_CRM_1796377659 გაყიდული დილიდან გადაყვება, ასე იბმება After Sales დილი გაყიდულზე.
  *        hasAS = Y -> არაფერი: ერთ გაყიდულ დილზე ერთი After Sales დილი (გაყიდვის ხელახლა დადასტურებისას
  *        ადრე მეორე ასლი იქმნებოდა).
+ *     3) ასლის შემდეგ PHP კოდი: სათაურში "#<გაყიდული დილის ID>" იცვლება ახალი After Sales დილის ID-ით
+ *        (2026-12-14-დან; სათაური ID-ის გარეშე უცვლელი რჩება).
  *   BP 109 "deal ID" (კატ. 0 დილის შექმნა / რედაქტირება) იგივე ველს წერს; BP 26-ის საკუთარი WON ცვლილება მას არ რთავს,
  *   ამიტომ ბმა BP 26-შიც იწერება.
  *
@@ -34,6 +36,32 @@ if ($dealId > 0 && \Bitrix\Main\Loader::includeModule('crm')) {
     }
 }
 $rootActivity->SetVariable('hasAS', $hasAfterSales);
+PHPCODE;
+
+// ასლის სათაურში გაყიდული დილის ID -> ახალი After Sales დილის ID (CrmCopyDealActivity-ის DealId, თუ არ მოვიდა - ბმით ვეძებთ)
+$titleIdCode = <<<'PHPCODE'
+try {
+    $rootActivity = $this->GetRootActivity();
+    $documentId = $rootActivity->GetDocumentId();
+    $saleId = (int)str_replace('DEAL_', '', $documentId[2]);
+    $newId = (int)$this->ParseValue('{=A73705_38490_24588_98931:DealId}');
+    if ($newId <= 0 && $saleId > 0) {
+        $row = \CCrmDeal::GetListEx(['ID' => 'DESC'], ['CATEGORY_ID' => 2, 'UF_CRM_1796377659' => [(string)$saleId, 'D_' . $saleId], 'CHECK_PERMISSIONS' => 'N'], false, ['nTopCount' => 1], ['ID'])->Fetch();
+        $newId = $row ? (int)$row['ID'] : 0;
+    }
+    if ($newId > 0) {
+        $row = \CCrmDeal::GetListEx([], ['=ID' => $newId, 'CHECK_PERMISSIONS' => 'N'], false, false, ['ID', 'TITLE'])->Fetch();
+        if ($row) {
+            $title = preg_replace('/#(\s*)\d+/u', '#${1}' . $newId, (string)$row['TITLE']);
+            if ($title !== null && $title !== (string)$row['TITLE']) {
+                $deal = new \CCrmDeal(false);
+                $fields = ['TITLE' => $title];
+                $deal->Update($newId, $fields, true, true, ['DISABLE_USER_FIELD_CHECK' => true, 'REGISTER_SONET_EVENT' => false]);
+            }
+        }
+    }
+} catch (\Throwable $e) {
+}
 PHPCODE;
 
 $template = [[
@@ -80,6 +108,17 @@ $template = [[
                                 'CopyTimeline'  => 'N',
                                 'Title'         => 'Copy deal',
                                 'EditorComment' => '',
+                            ],
+                            'Activated'  => 'Y',
+                            'Children'   => [],
+                        ],
+                        [
+                            'Type'       => 'CodeActivity',
+                            'Name'       => 'A102_30',
+                            'Properties' => [
+                                'ExecuteCode'   => $titleIdCode,
+                                'Title'         => 'სათაურში ამ დილის ID',
+                                'EditorComment' => 'ასლის სათაურში #<გაყიდული დილის ID> იცვლება ახალი After Sales დილის ID-ით',
                             ],
                             'Activated'  => 'Y',
                             'Children'   => [],
