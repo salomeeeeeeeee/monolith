@@ -77,6 +77,16 @@ if (!$connection->lock($lockName, 120)) {
     goto finish;
 }
 
+// ძველი გრაფიკის ასლი სიაში „ძველი გრაფიკები" (local/php_interface/plan_archive.php), სანამ წაიშლება.
+// ასლი ვერ შეინახა - გრაფიკის შენახვა მაინც გრძელდება (როგორც აქამდე), შეცდომა იწერება plan_archive.log-ში
+if (class_exists('PlanArchive')) {
+    try {
+        PlanArchive::save(intval($json['dealId']), PlanArchive::REASON_CALC, intval($docId));
+    } catch (\Throwable $e) {
+        PlanArchive::log('deal ' . intval($json['dealId']) . ', calc ' . intval($docId) . ': ' . $e->getMessage());
+    }
+}
+
 // წაშალოს არსებული განვადების ჩანაწერები ამ დილზე
 $existing = calcGetCIBlockElementsByFilter([
     'IBLOCK_ID' => 22,

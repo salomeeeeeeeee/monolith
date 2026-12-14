@@ -38,3 +38,9 @@ require_once __DIR__ . '/sms_notifications.php';
 
 // კლიენტის ცვლილება (After Sales დილი, კატ. 2): ღილაკი ტულბარში -> /custom/ownerchange/
 require_once __DIR__ . '/owner_change.php';
+
+// გრაფიკის რესტრუქტურიზაცია კალკულატორით (After Sales დილი, კატ. 2): სია 21 + ნუკის ან ადმინის დასტური, ახალი გრაფიკი სიაში 22
+require_once __DIR__ . '/restructuring.php';
+
+// ძველი გრაფიკების არქივი: კალკულატორი / რესტრუქტურიზაცია გრაფიკს სანამ შეცვლის, ასლი სიაში "ძველი გრაფიკები"
+require_once __DIR__ . '/plan_archive.php';

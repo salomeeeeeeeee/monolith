@@ -290,6 +290,8 @@ if ($categoryId2 === 0 && preg_match('/^C(\d+):/', $newStageId2, $catMatch2)) {
 }
 $currentUserId2 = (int)\Bitrix\Main\Engine\CurrentUser::get()->getId();
 $showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
+// გრაფიკის რესტრუქტურიზაცია: ყველა After Sales დილზე (კატ. 2), ყველას, ვინც დილს ხედავს
+$showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
 ?>
 
 <script>
@@ -298,6 +300,7 @@ $showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
     var stage2     = <?php echo json_encode($newStageId2); ?>;
     var regNumber2 = <?php echo json_encode($regNumber2, JSON_UNESCAPED_UNICODE); ?>;
     var showClientContractBtns2 = <?php echo $showClientContractBtns2 ? 'true' : 'false'; ?>;
+    var showRestructuringBtn2 = <?php echo $showRestructuringBtn2 ? 'true' : 'false'; ?>;
 
     // WON in default pipeline, or C1:WON / C2:WON ... in other pipelines
     var isWon = /(^|:)WON$/.test(stage2 || '');
@@ -373,9 +376,18 @@ $showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
                 '<div onclick="openCancelContractPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;margin-left:8px;background:linear-gradient(135deg,#c92a2a,#f03e3e);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(201,42,42,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(201,42,42,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(201,42,42,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 1.5h7l3 3v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 7.5l4 4M9.5 7.5l-4 4" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></svg>ხელშეკრულების გაუქმება</div>'
             );
         }
+
+        // გრაფიკის რესტრუქტურიზაცია - კალკულატორით (კატ. 2, ყველა ეტაპზე)
+        if (showRestructuringBtn2) {
+            div.dataset.rendered = "1";
+            var mlR = div.children.length ? 'margin-left:8px;' : '';
+            div.insertAdjacentHTML("beforeend",
+                '<div onclick="openRestructuringPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;' + mlR + 'background:linear-gradient(135deg,#087f5b,#2b8a3e);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(8,127,91,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(8,127,91,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(8,127,91,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="11" rx="1.5" stroke="#fff" stroke-width="1.4"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/><path d="M6 10.5h4M8.5 9l1.5 1.5L8.5 12" stroke="#fff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>რესტრუქტურიზაცია</div>'
+            );
+        }
     }
 
-    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2) {
+    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2 || showRestructuringBtn2) {
         var tries = 0;
         var iv = setInterval(function() {
             tries++;
@@ -549,7 +561,7 @@ $showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
 
     // კლიენტის ცვლილება — იგივე გვერდი, რაც „მესაკუთრის ცვლილება" (კატ. 2-ზე client რეჟიმში მუშაობს)
     window.openChangeClientPopup = function() {
-        var url = '/custom/ownerChange/index.php?dealid=' + dealId2;
+        var url = '/custom/ownerchange/index.php?dealid=' + dealId2;
         try { localStorage.removeItem('ownerChange:done'); } catch (e) {}
         if (typeof BX !== 'undefined' && BX.SidePanel) {
             BX.SidePanel.Instance.open(url, {
@@ -566,6 +578,22 @@ $showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
                         }
                     }
                 }
+            });
+        } else {
+            window.open(url, '_blank');
+        }
+    };
+
+    // გრაფიკის რესტრუქტურიზაცია: ჩვეულებრივი კალკულატორი გაყიდული დილის გრაფიკზე (გადახდილი ნაწილი რჩება);
+    // კალკულატორი თვითონ პოულობს After Sales დილზე მიბმულ გაყიდულ დილს
+    window.openRestructuringPopup = function() {
+        var url = '/custom/calculator/?dealid=' + dealId2 + '&restruct=Y';
+        if (typeof BX !== 'undefined' && BX.SidePanel) {
+            BX.SidePanel.Instance.open(url, {
+                width: 1100,
+                cacheable: false,
+                allowChangeHistory: false,
+                title: 'რესტრუქტურიზაცია'
             });
         } else {
             window.open(url, '_blank');

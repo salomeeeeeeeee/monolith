@@ -21,10 +21,33 @@ if (!$dealID && !$prod_ID) {
     exit('არასწორი პარამეტრები — საჭიროა dealid ან ProductID');
 }
 
+// რესტრუქტურიზაცია (After Sales დილის ღილაკი, &restruct=Y): გაყიდული დილის გრაფიკი, გადახდილი ნაწილი რჩება,
+// დარჩენილი ვალი ნაწილდება; გაგზავნა დასადასტურებლად (local/php_interface/restructuring.php)
+$restruct = null;
+if (($_GET['restruct'] ?? '') === 'Y' && $dealID) {
+    if (!class_exists('Restructuring')) {
+        exit('რესტრუქტურიზაციის მოდული არ არის ჩართული');
+    }
+    $restruct = Restructuring::pageData($dealID);
+    if ($restruct['error'] !== '') {
+        echo '<div style="font-family:\'Noto Sans Georgian\',sans-serif;padding:24px;max-width:900px;">'
+            . '<h2 style="margin:0 0 14px;font-size:20px;">რესტრუქტურიზაცია</h2>'
+            . '<div style="padding:14px 16px;border-radius:8px;background:#fdecea;color:#c0392b;font-size:14px;">'
+            . htmlspecialcharsbx($restruct['error']) . '</div></div>';
+        require($_SERVER['DOCUMENT_ROOT'] . '/bitrix/footer.php');
+        exit;
+    }
+    $restructOpenedFrom = (int)$dealID;
+    $dealID = (int)$restruct['ctx']['saleId'];
+}
+
 $dealData = [];
 $dealProds = [];
 if ($dealID) {
-    $dealData = calcGetDealInfoByID($dealID);
+    // რესტრუქტურიზაცია: უფლება After Sales დილზე შემოწმდა (Restructuring::pageData), გაყიდული დილი უფლების გარეშე იკითხება
+    $dealData = $restruct
+        ? CCrmDeal::GetListEx([], ['ID' => $dealID, 'CHECK_PERMISSIONS' => 'N'], false, false, ['*', 'UF_*'])->Fetch()
+        : calcGetDealInfoByID($dealID);
     if (!$dealData) {
         exit('დილი ვერ მოიძებნა');
     }
@@ -55,6 +78,16 @@ if (!$projectName && !empty($prod['IBLOCK_SECTION_ID'])) {
     }
 }
 $binisNomeri = ($dealData['UF_CRM_1779277613798'] ?? null) ?: $prod['Number'];
+
+// რესტრუქტურიზაცია: საწყისი ღირებულება = მოქმედი გრაფიკის ჯამი (გრაფიკი თუ არ აქვს - დილის ფასი)
+if ($restruct) {
+    $oldPrice = (float)$restruct['state']['total'];
+    $startSqmPrice = $totalKVM > 0 ? round($oldPrice / $totalKVM, 2) : $oldPrice;
+    $restructPaidRows = [];
+    foreach ($restruct['state']['paidRows'] as $i => $pr) {
+        $restructPaidRows[] = ['d' => $pr['d'], 'a' => round((float)$pr['a'], 2), 'label' => Restructuring::paidRowLabel($restruct['state'], $pr, $i)];
+    }
+}
 
 $dateForNBG = date('Y-m-d');
 $nbgKursi = calcGetNbgRate($dateForNBG);
@@ -329,13 +362,20 @@ foreach ($conditionElements as $element) {
             display: inline-block; background: rgba(255,255,255,0.15);
             border-radius: 20px; padding: 3px 12px; font-size: 11px; margin-top: 8px;
         }
+        /* რესტრუქტურიზაცია: გადახდილი (ჩაკეტილი) სტრიქონები და შენიშვნა */
+        .restruct-note { margin: 14px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+        .table-graph tr.paid-row td { background: #f1f5f9; color: var(--muted); }
+        .table-graph tr.paid-row input { background: #f1f5f9; color: var(--muted); }
 
     </style>
 </head>
 <body>
 
 <div class="calc-header">
-    <h1>განვადების კალკულატორი</h1>
+    <h1><?= $restruct ? 'რესტრუქტურიზაცია' : 'განვადების კალკულატორი' ?></h1>
+    <?php if ($restruct): ?>
+        <p>გაყიდული დილი #<?= (int)$dealID ?><?= $restruct['ctx']['asId'] ? ' (After Sales #' . (int)$restruct['ctx']['asId'] . ')' : '' ?></p>
+    <?php endif; ?>
     <span class="mode-badge" id="modeBadge">არასტანდარტული</span>
 </div>
 
@@ -369,11 +409,47 @@ foreach ($conditionElements as $element) {
             <input id="startSqmPrice" value="<?= number_format($startSqmPrice, 2, '.', ',') ?>" disabled>
         </div>
         <div class="field frozen">
-            <label>საწყისი ჯამური ღირებულება ($)</label>
+            <label><?= $restruct ? ($restruct['state']['hasSchedule'] ? 'მოქმედი გრაფიკის ჯამი ($)' : 'დილის ფასი ($)') : 'საწყისი ჯამური ღირებულება ($)' ?></label>
             <input id="startPrice" value="<?= number_format($oldPrice, 2, '.', ',') ?>" disabled>
         </div>
     </div>
 </div>
+
+<?php if ($restruct): $rs = $restruct['state']; ?>
+<!-- რესტრუქტურიზაცია: მოქმედი მდგომარეობა -->
+<div class="card-panel">
+    <div class="form-grid grid-5">
+        <div class="field frozen">
+            <label>გადახდილი ($)</label>
+            <input value="<?= number_format($rs['paid'], 2, '.', ',') ?>" disabled>
+        </div>
+        <div class="field frozen">
+            <label>დარჩენილი ($)</label>
+            <input value="<?= number_format($rs['remaining'], 2, '.', ',') ?>" disabled>
+        </div>
+        <div class="field frozen">
+            <label>ვადაგადაცილებული ($)</label>
+            <input value="<?= $rs['hasSchedule'] ? number_format($rs['overdue'], 2, '.', ',') : '-' ?>" disabled>
+        </div>
+        <div class="field frozen">
+            <label>ბოლო გადახდა</label>
+            <input value="<?= $rs['lastPayment'] ? htmlspecialcharsbx($rs['lastPayment']['date']) : '-' ?>" disabled>
+        </div>
+        <div class="field frozen">
+            <label>დილის ფასი ($)</label>
+            <input value="<?= number_format((float)$dealData['OPPORTUNITY'], 2, '.', ',') ?>" disabled>
+        </div>
+    </div>
+    <p class="restruct-note">
+        <?php if (!$rs['hasSchedule']): ?>
+            დილს განვადების გრაფიკი (სია 22) არ აქვს - საწყისად აღებულია დილის ფასი, გადახდილი ნაწილი გრაფიკში ჩაიწერება გადახდებით (თარიღით).
+        <?php else: ?>
+            გადახდილი სტრიქონები (<?= count($rs['paidRows']) ?>) გრაფიკში რჩება<?= $rs['paidRows'] && !end($rs['paidRows'])['full'] ? ', ნაწილობრივ გადახდილი - გადახდილ თანხამდე' : '' ?>; გადაუხდელი სტრიქონები შეიცვლება ახალი გრაფიკით.
+        <?php endif; ?>
+        ფასის შესაცვლელად შეცვალეთ „ახალი ჯამური ღირებულება" (ან ფასდაკლება); დილის ფასიც შეიცვლება იმავე თანხით.
+    </p>
+</div>
+<?php endif; ?>
 
 <!-- გადახდის ტიპი -->
 <div class="card-panel">
@@ -382,8 +458,10 @@ foreach ($conditionElements as $element) {
             <label>ტიპი</label>
             <select id="paymentMode" class="green-border" onchange="onPaymentModeChange()">
                 <option value="customType">არასტანდარტული</option>
+                <?php if (!$restruct): ?>
                 <option value="allCash">ერთიანი გადახდა</option>
                 <option value="internal">შიდა განვადება</option>
+                <?php endif; ?>
             </select>
         </div>
         <div class="field hidden" id="scheduleTypeField">
@@ -432,8 +510,12 @@ foreach ($conditionElements as $element) {
             <input id="kvmPrice" disabled>
         </div>
         <div class="field">
-            <label>საბოლოო ჯამური ღირებულება ($)</label>
+            <label><?= $restruct ? 'ახალი ჯამური ღირებულება ($)' : 'საბოლოო ჯამური ღირებულება ($)' ?></label>
+            <?php if ($restruct): ?>
+            <input id="price" class="green-border" inputmode="decimal" oninput="onRestructPriceInput()" onblur="formatDiscountField('price')">
+            <?php else: ?>
             <input id="price" disabled>
+            <?php endif; ?>
         </div>
         <div class="field" style="display:none;">
             <label>საბოლოო ჯამური ღირებულება (₾)</label>
@@ -446,15 +528,15 @@ foreach ($conditionElements as $element) {
 <div class="card-panel">
     <div class="form-grid">
         <div class="field">
-            <label>პირველადი შენატანის თარიღი</label>
+            <label><?= $restruct ? 'პირველი გადახდის თარიღი' : 'პირველადი შენატანის თარიღი' ?></label>
             <input id="advancePayDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
         </div>
         <div class="field">
-            <label>პირველადი შენატანი ($)</label>
+            <label><?= $restruct ? 'პირველი გადახდა ($)' : 'პირველადი შენატანი ($)' ?></label>
             <input id="advancePayment" inputmode="decimal" oninput="onAdvanceChange('amount')" onkeypress="return isNumericKey(event)">
         </div>
         <div class="field">
-            <label>პირველადი შენატანი (%)</label>
+            <label><?= $restruct ? 'პირველი გადახდა (% დარჩენილიდან)' : 'პირველადი შენატანი (%)' ?></label>
             <input id="advancePaymentPercent" inputmode="decimal" oninput="onAdvanceChange('percent')" onkeypress="return isNumericKey(event)">
         </div>
         <div class="field" id="fieldStartDate">
@@ -470,7 +552,7 @@ foreach ($conditionElements as $element) {
             <input id="lastPayment" inputmode="decimal" oninput="onLastChange('amount')" onkeypress="return isNumericKey(event)">
         </div>
         <div class="field" id="fieldLastPaymentPercent">
-            <label>ბოლო შენატანი (%)</label>
+            <label><?= $restruct ? 'ბოლო შენატანი (% დარჩენილიდან)' : 'ბოლო შენატანი (%)' ?></label>
             <input id="lastPaymentPercent" inputmode="decimal" oninput="onLastChange('percent')" onkeypress="return isNumericKey(event)">
         </div>
         <div class="field" id="fieldMonthAmount">
@@ -482,18 +564,20 @@ foreach ($conditionElements as $element) {
             <input id="lastPayDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
         </div>
     </div>
-    <div class="form-grid" style="margin-top:14px; display:none;">
-        <div class="field" style="grid-column: span 4; display:none;">
-            <label>კომენტარი</label>
+    <div class="form-grid" style="margin-top:14px;<?= $restruct ? '' : ' display:none;' ?>">
+        <div class="field" style="grid-column: span 4;<?= $restruct ? '' : ' display:none;' ?>">
+            <label><?= $restruct ? 'კომენტარი დამდასტურებლისთვის (არასავალდებულო)' : 'კომენტარი' ?></label>
             <textarea id="commentInput" rows="2"></textarea>
         </div>
     </div>
 </div>
 
+<?php if (!$restruct): ?>
 <div style="position:fixed; top:16px; right:16px; z-index:9999; display:flex; gap:8px;">
     <button class="btn-offer-ka" onclick="openOffer('ka')">🇬🇪 ქართული ოფერი</button>
     <button class="btn-offer-en" onclick="openOffer('en')">🇬🇧 English Offer</button>
 </div>
+<?php endif; ?>
 
 <div class="actions">
     <button class="btn-calc" onclick="getAndFillGraph()">გამოთვლა</button>
@@ -525,6 +609,16 @@ const CONFIG = {
     userID: <?= json_encode($USER->GetID()) ?>,
     projectName: <?= json_encode($projectName, JSON_UNESCAPED_UNICODE) ?>,
     productType: <?= json_encode($productType, JSON_UNESCAPED_UNICODE) ?>,
+    // რესტრუქტურიზაცია (null - ჩვეულებრივი კალკულატორი)
+    restruct: <?= $restruct ? json_encode([
+        'openedFrom' => $restructOpenedFrom,
+        'sessid' => bitrix_sessid(),
+        'hash' => $restruct['state']['hash'],
+        'paid' => $restruct['state']['paid'],
+        'paidRows' => $restructPaidRows,
+        'typed' => $restruct['typed'],
+        'nextNo' => $restruct['nextNo'],
+    ], JSON_UNESCAPED_UNICODE) : 'null' ?>,
 };
 
 // Stores the saved dataID returned from saveGraphEndRunWorkflow.php
@@ -857,10 +951,32 @@ function onPeriodChange() {
     reapplyMonthAmount();
 }
 
+// გადასანაწილებელი თანხა: ჩვეულებრივ - ფასი, რესტრუქტურიზაციაში - ახალი ფასი გადახდილის გარეშე
+function distBase() {
+    const price = parseFormattedNumber(getValue('price'));
+    if (!CONFIG.restruct) return price;
+    return Math.round((price - CONFIG.restruct.paid) * 100) / 100;
+}
+
+// რესტრუქტურიზაცია: ახალი ჯამური ღირებულება ხელით (გაზრდაც და შემცირებაც); ფასდაკლების ველები მისდევს
+function onRestructPriceInput() {
+    sanitizeNumericField('price');
+    const price = parseFormattedNumber(getValue('price'));
+    const discount = CONFIG.oldPrice - price;
+    const perSqm = CONFIG.totalKVM > 0 ? discount / CONFIG.totalKVM : 0;
+    const pct = CONFIG.startSqmPrice > 0 ? (perSqm / CONFIG.startSqmPrice) * 100 : 0;
+    setValue('discountNum', formatNumber(discount));
+    setValue('discountPerSqm', formatNumber(perSqm));
+    setValue('discountPercent', formatNumber(pct));
+    setValue('kvmPrice', formatNumber(CONFIG.totalKVM > 0 ? price / CONFIG.totalKVM : 0));
+    setValue('priceGel', formatNumber(price * CONFIG.nbgKursi));
+    clearGraph();
+}
+
 function onAdvanceChange(type) {
     if (type === 'amount') sanitizeNumericField('advancePayment');
     else sanitizeNumericField('advancePaymentPercent');
-    const price = parseFormattedNumber(getValue('price'));
+    const price = distBase();
     if (!price) return;
     if (type === 'amount') {
         const amt = parseFormattedNumber(getValue('advancePayment'));
@@ -876,7 +992,7 @@ function onAdvanceChange(type) {
 function onLastChange(type) {
     if (type === 'amount') sanitizeNumericField('lastPayment');
     else sanitizeNumericField('lastPaymentPercent');
-    const price = parseFormattedNumber(getValue('price'));
+    const price = distBase();
     if (!price) return;
     if (type === 'amount') {
         const amt = parseFormattedNumber(getValue('lastPayment'));
@@ -898,7 +1014,12 @@ async function getAndFillGraph() {
         return;
     }
 
-    const price = parseFormattedNumber(getValue('price'));
+    const price = distBase();
+    if (CONFIG.restruct && price <= 0) {
+        showError('ახალი ჯამური ღირებულება გადახდილ თანხაზე (' + formatNumber(CONFIG.restruct.paid) + ') მეტი უნდა იყოს');
+        clearGraph();
+        return;
+    }
     if (!price) { showError('ფასი არ არის შევსებული'); return; }
 
     const rangeError = validateAdvanceRange();
@@ -967,6 +1088,7 @@ function paymentLabel(row, installmentNum) {
 }
 
 function fillGraph(data, editable) {
+    if (CONFIG.restruct) { fillRestructGraph(data); return; }
     const rows = data.result.filter(row => row.amount > 0);
     let installmentNum = 0;
     let html = `<thead><tr><th>#</th><th>გადახდის თარიღი</th><th>თანხა ($)</th><th>დარჩენილი თანხა ($)</th></tr></thead><tbody>`;
@@ -985,15 +1107,131 @@ function fillGraph(data, editable) {
     }
 }
 
+// რესტრუქტურიზაცია: ჯერ გადახდილი (ჩაკეტილი) სტრიქონები, მერე ახალი გადახდები (რედაქტირებადი).
+// წარწერა ისეთივეა, როგორც სია 22-ში ჩაიწერება: ნომერი გრძელდება გადახდილი სტრიქონების ნომრიდან.
+function fillRestructGraph(data) {
+    const R = CONFIG.restruct;
+    const total = parseFormattedNumber(getValue('price'));
+    const rows = data.result.filter(row => row.amount > 0);
+    let left = total;
+    let no = R.nextNo;
+    let html = `<thead><tr><th>#</th><th>გადახდის თარიღი</th><th>თანხა ($)</th><th>დარჩენილი თანხა ($)</th></tr></thead><tbody>`;
+    R.paidRows.forEach(p => {
+        left -= p.a;
+        const label = escHtml(p.label || 'გადახდილი');
+        html += `<tr class="paid-row" data-paid="1" data-payment="${label}"><td>${label} ✓</td>`;
+        html += `<td><input type="text" value="${escHtml(p.d)}" disabled></td>`;
+        html += `<td><input value="${formatNumber(p.a)}" disabled></td>`;
+        html += `<td>${formatNumber(left)}</td></tr>`;
+    });
+    rows.forEach(row => {
+        const type = isLastRow(row) ? 'last' : (isAdvanceRow(row) ? 'first' : 'inst');
+        const label = !R.typed ? '' : (type === 'last' ? 'ბოლო შენატანი' : String(no++));
+        left -= row.amount;
+        html += `<tr data-type="${type}" data-payment="${label}"><td>${label}</td>`;
+        html += `<td><input type="text" class="date-field" value="${row.date}" readonly></td>`;
+        html += `<td><input value="${formatNumber(row.amount)}" oninput="recalculateDebt()"></td>`;
+        html += `<td>${formatNumber(left)}</td></tr>`;
+    });
+    html += '</tbody>';
+    document.getElementById('graphData').innerHTML = html;
+    document.querySelectorAll('#graphData tr:not(.paid-row) .date-field').forEach(el => initDatePickerOnElement(el));
+}
+
 function updateSaveButtonText() {
     const btn = document.getElementById('saveBTN');
     if (!btn) return;
     if (!CONFIG.dealID) { hide('saveBTN'); return; }
+    if (CONFIG.restruct) { btn.textContent = 'დასადასტურებლად გაგზავნა'; return; }
     btn.textContent = getValue('paymentMode') === 'customType' ? 'გაგზავნა' : 'შენახვა';
+}
+
+// რესტრუქტურიზაცია: ახალი გადახდები + მონაცემები სერვერზე (სია 21 + დასტურის BP)
+async function saveRestructuring() {
+    if (isSaving) return;
+    const R = CONFIG.restruct;
+    const price = parseFormattedNumber(getValue('price'));
+    const tbody = document.querySelector('#graphData tbody');
+    if (!tbody || !tbody.rows.length) { alert('გთხოვთ ჯერ გამოთვალოთ გრაფიკი'); return; }
+
+    const newRows = Array.from(tbody.rows).filter(row => !row.dataset.paid).map(row => ({
+        date: row.cells[1].querySelector('input').value,
+        amount: parseFormattedNumber(row.cells[2].querySelector('input').value),
+        type: row.dataset.type || 'inst',
+    }));
+    if (!newRows.length) { alert('ახალი გრაფიკი ცარიელია'); return; }
+    const dist = distBase();
+    const newSum = Math.round(newRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+    if (Math.abs(newSum - dist) > 0.009) {
+        alert('ახალი გადახდების ჯამი (' + formatNumber(newSum) + ') არ ემთხვევა გადასანაწილებელ თანხას (' + formatNumber(dist) + ')');
+        return;
+    }
+
+    const adv = parseFormattedNumber(getValue('advancePayment'));
+    const last = parseFormattedNumber(getValue('lastPayment'));
+    const pct = v => dist > 0 ? ((v / dist) * 100).toFixed(2) : '0';
+    const distributed = dist - adv - last;
+    const savingJson = {
+        sessid: R.sessid,
+        dealId: R.openedFrom,
+        hash: R.hash,
+        paid: R.paid,
+        price: price,
+        kvmPrice: parseFormattedNumber(getValue('kvmPrice')),
+        period: getValue('period'),
+        comment: getValue('commentInput'),
+        rows: newRows,
+        advancePayment: `${adv} $ / ${pct(adv)} %`,
+        lastPayment: `${last} $ / ${pct(last)} %`,
+        DistributedPayment: `${distributed.toFixed(2)} $ / ${pct(distributed)} %`,
+    };
+
+    isSaving = true;
+    const saveBtn = document.getElementById('saveBTN');
+    const saveBtnText = saveBtn.textContent;
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'იგზავნება...';
+    Swal.fire({
+        title: 'იგზავნება...',
+        text: 'გთხოვთ დაელოდოთ',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false,
+        didOpen: () => Swal.showLoading(),
+    });
+
+    try {
+        const res = await fetch('/rest/local/api/calculator/saveRestructuring.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(savingJson),
+        });
+        const data = await res.json();
+        const swalResult = await Swal.fire({
+            icon: data.status === 200 ? 'success' : 'warning',
+            title: data.TEXT,
+            confirmButtonColor: '#4f46e5'
+        });
+        if (data.status === 200) {
+            hide('saveBTN');
+            if (swalResult.isConfirmed) {
+                refreshDealPage();
+            }
+        }
+    } catch (e) {
+        Swal.close();
+        alert('გაგზავნა ვერ მოხერხდა');
+    } finally {
+        isSaving = false;
+        saveBtn.disabled = false;
+        saveBtn.textContent = saveBtnText;
+    }
 }
 
 async function saveGraph() {
     if (!CONFIG.dealID) { hide('saveBTN'); return; }
+    if (CONFIG.restruct) { return saveRestructuring(); }
     if (isSaving) return;
 
     const mode = getValue('paymentMode');
@@ -1178,6 +1416,9 @@ function initDatePickerOnElement(el) {
 }
 function show(id) { document.getElementById(id).classList.remove('hidden'); }
 function hide(id) { document.getElementById(id).classList.add('hidden'); }
+function escHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
 function showError(msg) {
     const el = document.getElementById('errors');
     el.innerHTML = msg ? `<p class="error-msg">* ${msg}</p>` : '';
