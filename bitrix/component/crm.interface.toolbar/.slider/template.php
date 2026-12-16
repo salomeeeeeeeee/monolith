@@ -295,7 +295,7 @@ $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
 
 // ლიდის გაცოცხლება: მხოლოდ LOSE ეტაპზე და მხოლოდ მომხმარებლებისთვის 3 და 9
 // (იგივე სია მოწმდება reviveLeadWorkflow.php-ში)
-$showReviveLeadBtn2 = ($newStageId2 === 'LOSE' && in_array($currentUserId2, [3, 9], true));
+$showReviveLeadBtn2 = ($newStageId2 === 'UC_QFL99J' && in_array($currentUserId2, [3, 9], true));
 $responsible2 = null;
 if ($showReviveLeadBtn2) {
     Extension::load('ui.entity-selector');
