@@ -272,7 +272,7 @@ function getDealInfoByIDToolbar2($dealID, $regField) {
     $res = CCrmDeal::GetList(
         ["ID" => "ASC"],
         ["ID" => (int)$dealID, "CHECK_PERMISSIONS" => "N"],
-        ["ID", "STAGE_ID", "CATEGORY_ID", $regField]
+        ["ID", "STAGE_ID", "CATEGORY_ID", "ASSIGNED_BY_ID", $regField]
     );
     if ($arDeal = $res->Fetch()) return $arDeal;
     return [];
@@ -292,6 +292,22 @@ $currentUserId2 = (int)\Bitrix\Main\Engine\CurrentUser::get()->getId();
 $showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
 // გრაფიკის რესტრუქტურიზაცია: ყველა After Sales დილზე (კატ. 2), ყველას, ვინც დილს ხედავს
 $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
+
+// ლიდის გაცოცხლება: მხოლოდ LOSE ეტაპზე და მხოლოდ მომხმარებლებისთვის 3 და 9
+// (იგივე სია მოწმდება reviveLeadWorkflow.php-ში)
+$showReviveLeadBtn2 = ($newStageId2 === 'LOSE' && in_array($currentUserId2, [3, 9], true));
+$responsible2 = null;
+if ($showReviveLeadBtn2) {
+    Extension::load('ui.entity-selector');
+
+    $responsibleId2 = (int)($deal2["ASSIGNED_BY_ID"] ?? 0);
+    if ($responsibleId2 > 0 && ($arResponsible2 = CUser::GetByID($responsibleId2)->Fetch())) {
+        $responsible2 = [
+            'id'    => $responsibleId2,
+            'title' => CUser::FormatName(CSite::GetNameFormat(false), $arResponsible2, true, false),
+        ];
+    }
+}
 ?>
 
 <script>
@@ -301,6 +317,9 @@ $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
     var regNumber2 = <?php echo json_encode($regNumber2, JSON_UNESCAPED_UNICODE); ?>;
     var showClientContractBtns2 = <?php echo $showClientContractBtns2 ? 'true' : 'false'; ?>;
     var showRestructuringBtn2 = <?php echo $showRestructuringBtn2 ? 'true' : 'false'; ?>;
+
+    var showReviveLeadBtn2 = <?php echo $showReviveLeadBtn2 ? 'true' : 'false'; ?>;
+    var responsible2 = <?php echo json_encode($responsible2, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG); ?>;
 
     // WON in default pipeline, or C1:WON / C2:WON ... in other pipelines
     var isWon = /(^|:)WON$/.test(stage2 || '');
@@ -365,6 +384,14 @@ $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
             );
         }
 
+        // ლიდის გაცოცხლება — LOSE ეტაპი, მომხმარებლები 3 და 9; ბიზნეს-პროცესი #112
+        if (showReviveLeadBtn2) {
+            div.dataset.rendered = "1";
+            div.insertAdjacentHTML("beforeend",
+                '<div onclick="openReviveLeadPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;background:linear-gradient(135deg,#2b8a3e,#51cf66);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(43,138,62,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(43,138,62,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(43,138,62,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><path d="M12.3 1.5v2.8H9.5" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>ლიდის გაცოცხლება</div>'
+            );
+        }
+
         // კატეგორია 2 + მომხმარებელი 3: კლიენტის ცვლილება / ხელშეკრულების გაუქმება (ყველა ეტაპზე)
         if (showClientContractBtns2) {
             div.dataset.rendered = "1";
@@ -387,7 +414,7 @@ $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
         }
     }
 
-    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2 || showRestructuringBtn2) {
+    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2 || showRestructuringBtn2 || showReviveLeadBtn2) {
         var tries = 0;
         var iv = setInterval(function() {
             tries++;
@@ -541,6 +568,138 @@ $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
                                     BX.removeClass(node, 'ui-btn-wait');
                                     errBox.textContent = 'სერვერთან კავშირის შეცდომა';
                                     errBox.style.display = 'block';
+                                }
+                            });
+                        }
+                    }
+                }),
+                new BX.PopupWindowButtonLink({
+                    text: 'გაუქმება',
+                    className: 'popup-window-button-link-cancel',
+                    events: {
+                        click: function() { this.popupWindow.close(); }
+                    }
+                })
+            ]
+        });
+
+        popup.show();
+    };
+
+    // ── ლიდის გაცოცხლება: პასუხისმგებელი პირის არჩევა → ბიზნეს-პროცესი #112 ──
+    window.openReviveLeadPopup = function() {
+        if (typeof BX === 'undefined' || !BX.PopupWindow || !BX.UI || !BX.UI.EntitySelector) {
+            alert('Popup library is not loaded');
+            return;
+        }
+
+        var popupId = 'reviveLeadPopup_' + dealId2;
+        if (BX.PopupWindowManager && BX.PopupWindowManager.getPopupById) {
+            var old = BX.PopupWindowManager.getPopupById(popupId);
+            if (old) old.destroy();
+        }
+
+        var content = document.createElement('div');
+        content.style.cssText = 'padding:6px 4px 2px;width:380px;max-width:100%;box-sizing:border-box;font-family:\'Noto Sans Georgian\',sans-serif;';
+        content.innerHTML =
+            '<div style="margin-bottom:6px;font-size:12px;font-weight:600;color:#333;">' +
+                'პასუხისმგებელი პირი <span style="color:#e03131;">*</span>' +
+            '</div>' +
+            '<div data-role="responsible"></div>' +
+            '<div data-role="error" style="display:none;margin-top:10px;padding:8px 12px;background:#fff5f5;border:1px solid #ffc9c9;border-radius:8px;color:#c92a2a;font-size:12px;"></div>';
+
+        var errBox = content.querySelector('[data-role="error"]');
+        function showError(text) {
+            errBox.textContent = text;
+            errBox.style.display = 'block';
+        }
+        function hideError() {
+            errBox.style.display = 'none';
+        }
+
+        // თავიდან არჩეულია დილის მიმდინარე პასუხისმგებელი
+        var selector = new BX.UI.EntitySelector.TagSelector({
+            multiple: false,
+            items: responsible2
+                ? [{ id: responsible2.id, entityId: 'user', title: responsible2.title }]
+                : [],
+            addButtonCaption: 'არჩევა',
+            addButtonCaptionMore: 'შეცვლა',
+            events: { onTagAdd: hideError },
+            dialogOptions: {
+                context: 'CRM_REVIVE_LEAD_RESPONSIBLE',
+                entities: [
+                    { id: 'user', options: { intranetUsersOnly: true, inviteEmployeeLink: false } },
+                    { id: 'department', options: { selectMode: 'usersOnly', inviteEmployeeLink: false } }
+                ]
+            }
+        });
+        selector.renderTo(content.querySelector('[data-role="responsible"]'));
+
+        var popup = new BX.PopupWindow(popupId, null, {
+            content: content,
+            titleBar: 'ლიდის გაცოცხლება',
+            closeIcon: true,
+            closeByEsc: false,
+            autoHide: false,
+            draggable: true,
+            overlay: { opacity: 30 },
+            minWidth: 420,
+            events: {
+                onPopupClose: function() {
+                    var dialog = selector.getDialog();
+                    if (dialog) dialog.hide();
+                    this.destroy();
+                }
+            },
+            buttons: [
+                new BX.PopupWindowButton({
+                    text: 'დასრულება',
+                    className: 'ui-btn ui-btn-success',
+                    events: {
+                        click: function() {
+                            var btn = this;
+                            var node = btn.buttonNode;
+                            if (node.dataset.busy) return;
+                            hideError();
+
+                            var tags = selector.getTags();
+                            if (!tags.length) {
+                                showError('გთხოვთ აირჩიოთ პასუხისმგებელი პირი');
+                                return;
+                            }
+
+                            node.dataset.busy = '1';
+                            BX.addClass(node, 'ui-btn-wait');
+
+                            function fail(text) {
+                                delete node.dataset.busy;
+                                BX.removeClass(node, 'ui-btn-wait');
+                                showError(text);
+                            }
+
+                            BX.ajax({
+                                url: '/rest/local/api/projects/reviveLeadWorkflow.php',
+                                method: 'POST',
+                                dataType: 'json',
+                                data: {
+                                    deal_id: dealId2,
+                                    responsible_id: tags[0].getId(),
+                                    sessid: BX.bitrix_sessid()
+                                },
+                                onsuccess: function(res) {
+                                    if (res && res.status === 'success') {
+                                        btn.popupWindow.close();
+                                        if (BX.UI.Notification) {
+                                            BX.UI.Notification.Center.notify({ content: 'პროცესი წარმატებით გაეშვა', autoHideDelay: 2500 });
+                                        }
+                                        setTimeout(function() { location.reload(); }, 1200);
+                                    } else {
+                                        fail((res && res.message) ? res.message : 'შეცდომა პროცესის გაშვებისას');
+                                    }
+                                },
+                                onfailure: function() {
+                                    fail('სერვერთან კავშირის შეცდომა');
                                 }
                             });
                         }
