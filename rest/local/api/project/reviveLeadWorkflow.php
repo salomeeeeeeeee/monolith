@@ -15,7 +15,7 @@ require($_SERVER['DOCUMENT_ROOT'] . '/bitrix/modules/main/include/prolog_before.
 use Bitrix\Main\Loader;
 
 const REVIVE_LEAD_WORKFLOW_TEMPLATE_ID = 112;
-const REVIVE_LEAD_STAGE_ID             = 'LOSE';
+const REVIVE_LEAD_STAGE_ID             = 'UC_QFL99J';
 const REVIVE_LEAD_ALLOWED_USERS        = [3, 9]; // იგივე სია უნდა იყოს toolbar-ის template.php-ში
 
 function reviveLeadRespond($status, $message = '', $extra = [])
