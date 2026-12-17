@@ -35,6 +35,8 @@ $lastPayment = calcGetIblockPropText($element['lastPayment'] ?? ($json['lastPaym
 $discountAmount = calcGetIblockPropText($element['DISCOUNT_AMOUNT'] ?? ($json['discountAmount'] ?? ''));
 $lastAmount = calcGetIblockPropText($element['LAST_AMOUNT'] ?? ($json['lastAmount'] ?? ''));
 $price = floatval($json['PRICE'] ?? 0);
+// რესტრუქტურიზაცია, II ეტაპი: ხელმოწერილი დოკუმენტები (სია 21-ის ფაილის ველები)
+$docLinks = class_exists('Restructuring') ? Restructuring::docLinks($docId) : [];
 
 $APPLICATION->SetTitle('განვადების გრაფიკი #' . $docId);
 ?>
@@ -106,15 +108,29 @@ $APPLICATION->SetTitle('განვადების გრაფიკი #' 
             <span><?= htmlspecialchars($discountAmount ?: '—') ?></span>
         </div>
         <div class="meta-item">
-            <label>პირველადი შენატანი</label>
+            <label>პირველადი გადახდა</label>
             <span><?= htmlspecialchars($advancePayment ?: '—') ?></span>
         </div>
         <div class="meta-item">
-            <label>ბოლო შენატანი</label>
+            <label>ბოლო გადახდა</label>
             <span><?= htmlspecialchars($lastPayment ?: '—') ?></span>
         </div>
     </div>
 </div>
+
+<?php if ($docLinks): ?>
+<div class="card">
+    <h2 style="font-size:14px;margin:0 0 12px;text-transform:uppercase;color:#64748b;">ხელმოწერილი დოკუმენტები</h2>
+    <div class="meta" style="margin-top:0;">
+        <?php foreach ($docLinks as $doc): ?>
+        <div class="meta-item">
+            <label><?= htmlspecialchars($doc['name']) ?></label>
+            <span><a class="deal-link" href="<?= htmlspecialchars($doc['url']) ?>" target="_blank"><?= htmlspecialchars($doc['file']) ?></a></span>
+        </div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <div class="card schedule-wrap">
     <h2 style="font-size:14px;margin:0 0 12px;text-transform:uppercase;color:#64748b;">გადახდის გრაფიკი</h2>

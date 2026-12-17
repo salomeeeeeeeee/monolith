@@ -8,9 +8,14 @@
  *   გაყიდულ (WON, კატ. 0) დილზე (UF_CRM_1796377659 „Sales deal"): გრაფიკი (სია 22) და გადახდები (სია 23) იქაა.
  * - კალკულატორში: გადახდილი ნაწილი ჩაკეტილია, ფასი შეიძლება შეიცვალოს (გაზრდა / შემცირება), დარჩენილი
  *   (ახალი ფასი - გადახდილი) ნაწილდება ჩვეულებრივად (stageCalculateGraph.php).
- * - „გაგზავნა" (rest/local/api/calculator/saveRestructuring.php): ჩანაწერი სია 21-ში, როგორც კალკულატორის ყველა
- *   გრაფიკი (planType „არასტანდარტული", SELECTID_GRAPH „რესტრუქტურიზაცია", ველი RESTRUCT „კი",
- *   DASTURI „დასადასტურებელი"), და ეშვება
+ * - ორი ეტაპი (როგორც Homer-ში), ორივე rest/local/api/calculator/saveRestructuring.php-ით:
+ *   I. „კალკულაციის შენახვა" (Restructuring::saveCalculation): ჩანაწერი სია 21-ში DASTURI „შენახული კალკულაცია",
+ *      დასტურის გარეშე. მისით გენერირდება ხელშეკრულების ცვლილების დოკუმენტი (crm/deal/docs-generation.php,
+ *      ცვლადები Restructuring::docVariables). კალკულატორი მას ხელახლა გახსნისას ჩატვირთავს.
+ *   II. „დასადასტურებლად გაგზავნა" (Restructuring::saveFromCalculator): ხელმოწერილი დოკუმენტები (DOC_FIELDS,
+ *      სია 21-ის ფაილის ველები; სამი სავალდებულოა) + ჩანაწერი სია 21-ში, როგორც კალკულატორის ყველა გრაფიკი
+ *      (planType „არასტანდარტული", SELECTID_GRAPH „რესტრუქტურიზაცია", ველი RESTRUCT „კი",
+ *      DASTURI „დასადასტურებელი"), და ეშვება
  *   BP (option crm/restructuring_bp_template, bitrix/bp/restructuring-template.php): ნუკი (9) ან ადმინი (1, 3),
  *   ერთის დასტური საკმარისია. BP-ის PHP კოდი იძახებს Restructuring::bpDecision($this, true|false).
  * - დადასტურებისას სია 22 იცვლება: გადახდილი ნაწილი რჩება (ძველი გრაფიკის დაფარული სტრიქონები უცვლელად,
@@ -51,10 +56,27 @@ class Restructuring
 	const ST_APPROVED = 'დადასტურებული';
 	const ST_REJECTED = 'უარყოფილი';
 	const ST_FAILED = 'დადასტურდა, გრაფიკი ვერ შეიცვალა';
+	/** I ეტაპი: შენახული კალკულაცია (დასტურის გარეშე, ხელშეკრულების ცვლილების დოკუმენტისთვის) */
+	const ST_CALC = 'შენახული კალკულაცია';
 
-	/** სია 22-ის PLAN_TYPE: პირველი / ბოლო სტრიქონი, შუაში 1..N (რეპორტები ამას კითხულობს) */
+	/** II ეტაპი: ხელმოწერილი დოკუმენტები - სია 21-ის ფაილის ველები (ensureDocFields ქმნის); required - გაგზავნისთვის აუცილებელია */
+	const DOC_FIELDS = [
+		'RESTRUCT_DOC_GRAPH' => ['name' => 'გრაფიკის ცვლილების დოკუმენტი', 'required' => true],
+		'RESTRUCT_DOC_ANNEX' => ['name' => 'დანართი 1', 'required' => true],
+		'RESTRUCT_DOC_COMMITTEE' => ['name' => 'კომიტეტის გადაწყვეტილება', 'required' => true],
+		'RESTRUCT_DOC_PRICE' => ['name' => 'ღირებულების ცვლილების დოკუმენტი', 'required' => false],
+	];
+	const DOC_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
+	const DOC_MAX_SIZE = 20971520;
+	/** კალკულატორის ველები, რომლებიც შენახულ კალკულაციაში ინახება (ხელახლა ჩასატვირთად) */
+	const FORM_FIELDS = ['price', 'discountNum', 'discountPerSqm', 'discountPercent', 'period', 'advancePayDate', 'advancePayment',
+		'advancePaymentPercent', 'startDate', 'endDate', 'lastPayment', 'lastPaymentPercent', 'monthAmount', 'lastPayDate'];
+
+	/** სია 22-ის PLAN_TYPE: პირველი / ბოლო სტრიქონი, შუაში 1..N (რეპორტები ამას კითხულობს - მნიშვნელობა არ იცვლება;
+	 *  ეკრანზე და დოკუმენტში ეწერება „გადახდა", PLAN_TEXT / planText) */
 	const PLAN_FIRST = 'პირველადი შენატანი';
 	const PLAN_LAST = 'ბოლო შენატანი';
+	const PLAN_TEXT = [self::PLAN_FIRST => 'პირველადი გადახდა', self::PLAN_LAST => 'ბოლო გადახდა'];
 	const BASE_URL = 'https://crm.monolith.ge';
 	/** ლოგი DOCUMENT_ROOT-ის ზემოთ (საჯაროდ არ ჩანს) */
 	const LOG_NAME = 'restructuring.log';
@@ -201,13 +223,14 @@ class Restructuring
 	/**
 	 * კალკულატორის რესტრუქტურიზაციის რეჟიმის მონაცემები.
 	 * @param int $dealId URL-ის დილი (After Sales ან გაყიდული)
-	 * @return array ['ctx', 'state', 'error', 'typed', 'nextNo']
+	 * @return array ['ctx', 'state', 'error', 'typed', 'nextNo', 'saved']
 	 *   typed / nextNo - ახალი სტრიქონების PLAN_TYPE (როგორც writeSchedule ჩაწერს): ნომერი გაგრძელდება nextNo-დან
+	 *   saved - შენახული კალკულაცია (I ეტაპი) ჩასატვირთად (lastSavedCalc), null თუ არ არის
 	 */
 	public static function pageData($dealId)
 	{
 		$ctx = self::context($dealId);
-		$out = ['ctx' => $ctx, 'state' => null, 'error' => '', 'typed' => true, 'nextNo' => 1];
+		$out = ['ctx' => $ctx, 'state' => null, 'error' => '', 'typed' => true, 'nextNo' => 1, 'saved' => null];
 		if ($ctx['error'] === '' && !self::canReadDeal((int)$dealId))
 		{
 			$out['error'] = 'ამ დილის ნახვის უფლება არ გაქვთ.';
@@ -220,8 +243,86 @@ class Restructuring
 			[$out['typed'], $out['nextNo']] = self::numbering($out['state']);
 		}
 		$out['error'] = self::calcError($ctx, $out['state']);
+		if ($out['error'] === '')
+		{
+			$out['saved'] = self::lastSavedCalc($ctx['saleId'], $out['state']);
+		}
 
 		return $out;
+	}
+
+	/** დილის ბოლო რესტრუქტურიზაციის ჩანაწერი (სია 21, ნებისმიერი სტატუსით): ['ID', 'DASTURI', 'DATE_CREATE'] ან null */
+	private static function lastRecord($saleId, array $statuses = [])
+	{
+		if ((int)$saleId <= 0 || !Loader::includeModule('iblock'))
+		{
+			return null;
+		}
+		$filter = [
+			'IBLOCK_ID' => self::CALC_IBLOCK,
+			'PROPERTY_DEAL' => (string)(int)$saleId,
+			'PROPERTY_SELECTID_GRAPH' => self::GRAPH_LABEL,
+			'CHECK_PERMISSIONS' => 'N',
+		];
+		if ($statuses)
+		{
+			$filter['PROPERTY_DASTURI'] = $statuses;
+		}
+		$row = \CIBlockElement::GetList(['ID' => 'DESC'], $filter, false, ['nTopCount' => 1], ['ID', 'DATE_CREATE', 'PROPERTY_DASTURI'])->Fetch();
+
+		return $row ? ['ID' => (int)$row['ID'], 'DASTURI' => trim((string)$row['PROPERTY_DASTURI_VALUE']), 'DATE_CREATE' => (string)$row['DATE_CREATE']] : null;
+	}
+
+	/**
+	 * I ეტაპის კალკულაცია, თუ დილზე ბოლო რესტრუქტურიზაციის ჩანაწერი სწორედ ისაა (მის შემდეგ არაფერი გაგზავნილა).
+	 * stale - შენახვის შემდეგ დილის გრაფიკი ან გადახდები შეიცვალა (თავიდან უნდა გამოითვალოს).
+	 * @return array|null ['id', 'date', 'author', 'price', 'form', 'rows' => [{date, amount, type}], 'stale', 'past']
+	 */
+	public static function lastSavedCalc($saleId, array $state)
+	{
+		$last = self::lastRecord($saleId);
+		if (!$last || $last['DASTURI'] !== self::ST_CALC)
+		{
+			return null;
+		}
+		$el = self::calcElement($last['ID']);
+		$json = $el['json'] ?? [];
+		$new = $json['restruct']['new']['rows'] ?? null;
+		if (!is_array($new) || !$new)
+		{
+			return null;
+		}
+		$old = $json['restruct']['old'] ?? [];
+		$stale = (string)($old['hash'] ?? '') !== $state['hash'] || abs(round((float)($old['paid'] ?? 0), 2) - $state['paid']) > 0.009;
+		$today = (int)date('Ymd');
+		$rows = [];
+		$past = false;
+		foreach ($new as $r)
+		{
+			$rows[] = ['date' => (string)$r['d'], 'amount' => round((float)$r['a'], 2), 'type' => (string)$r['t']];
+			$past = $past || (int)$r['k'] < $today;
+		}
+		$form = [];
+		foreach (self::FORM_FIELDS as $f)
+		{
+			if (isset($json['restruct']['form'][$f]))
+			{
+				$form[$f] = (string)$json['restruct']['form'][$f];
+			}
+		}
+
+		return [
+			'id' => (int)$last['ID'],
+			'date' => $last['DATE_CREATE'],
+			'author' => self::userName((int)($json['author'] ?? 0)),
+			'price' => round((float)($json['PRICE'] ?? 0), 2),
+			'period' => (string)($json['period'] ?? '1'),
+			'comment' => (string)($json['commentInput'] ?? ''),
+			'form' => $form,
+			'rows' => $rows,
+			'stale' => $stale,
+			'past' => $past,
+		];
 	}
 
 	/** რესტრუქტურიზაცია შეიძლება? აბრუნებს შეცდომის ტექსტს ან ''-ს */
@@ -316,19 +417,19 @@ class Restructuring
 	}
 
 	/**
-	 * კალკულატორის „გაგზავნა" რესტრუქტურიზაციის რეჟიმში: ჩანაწერი სია 21-ში + დასტურის BP.
+	 * კალკულატორიდან მოსული რესტრუქტურიზაციის შემოწმება და სია 21-ის ჩანაწერის მომზადება (ორივე ეტაპისთვის).
 	 * @param array $in dealId (URL-ის დილი), hash, paid, price (ახალი ჯამი: გადახდილი + ახალი გადახდები),
 	 *                  rows [{date, amount, type: first|inst|last}], kvmPrice, period, comment,
-	 *                  advancePayment, lastPayment, DistributedPayment (კალკულატორის ტექსტები)
-	 * @return array ['status' => 200|400, 'TEXT' => string, 'elementId' => int]
+	 *                  advancePayment, lastPayment, DistributedPayment (კალკულატორის ტექსტები), form (ველები ჩასატვირთად)
+	 * @return array ['error' => string] ან ['ctx', 'state', 'newRows', 'change', 'target', 'dealPriceBefore', 'comment', 'props']
 	 */
-	public static function saveFromCalculator(array $in, $userId)
+	private static function prepare(array $in, $userId)
 	{
 		$userId = (int)$userId;
 		$data = self::pageData((int)($in['dealId'] ?? 0));
 		if ($data['error'] !== '')
 		{
-			return ['status' => 400, 'TEXT' => $data['error']];
+			return ['error' => $data['error']];
 		}
 		$ctx = $data['ctx'];
 		$state = $data['state'];
@@ -336,7 +437,7 @@ class Restructuring
 		$saleId = (int)$ctx['saleId'];
 		if ((string)($in['hash'] ?? '') !== $state['hash'] || abs(round(self::num($in['paid'] ?? 0), 2) - $state['paid']) > 0.009)
 		{
-			return ['status' => 400, 'TEXT' => 'კალკულატორის გახსნის შემდეგ დილის გრაფიკი ან გადახდები შეიცვალა - განაახლეთ გვერდი და გრაფიკი თავიდან გამოთვალეთ.'];
+			return ['error' => 'კალკულატორის გახსნის შემდეგ დილის გრაფიკი ან გადახდები შეიცვალა - განაახლეთ გვერდი და გრაფიკი თავიდან გამოთვალეთ.'];
 		}
 
 		$price = round(self::num($in['price'] ?? 0), 2);
@@ -344,20 +445,28 @@ class Restructuring
 		$target = round($price - $state['paid'], 2);
 		if ($target <= 0.009)
 		{
-			return ['status' => 400, 'TEXT' => 'ახალი ჯამური ღირებულება გადახდილ თანხაზე (' . self::money($state['paid']) . ') მეტი უნდა იყოს.'];
+			return ['error' => 'ახალი ჯამური ღირებულება გადახდილ თანხაზე (' . self::money($state['paid']) . ') მეტი უნდა იყოს.'];
 		}
 		$dealPriceBefore = round((float)$sale['OPPORTUNITY'], 2);
 		if (abs($change) >= 0.005 && $dealPriceBefore + $change <= 0.009)
 		{
-			return ['status' => 400, 'TEXT' => 'დილის ახალი ფასი 0-ზე ნაკლები გამოდის.'];
+			return ['error' => 'დილის ახალი ფასი 0-ზე ნაკლები გამოდის.'];
 		}
 		$error = '';
 		$newRows = self::normalizeNewRows($in['rows'] ?? [], $target, $error, count($state['paidRows']));
 		if ($newRows === null)
 		{
-			return ['status' => 400, 'TEXT' => $error];
+			return ['error' => $error];
 		}
 		$comment = self::cleanText($in['comment'] ?? '', 2000);
+		$form = [];
+		foreach (self::FORM_FIELDS as $f)
+		{
+			if (isset($in['form'][$f]) && is_scalar($in['form'][$f]))
+			{
+				$form[$f] = self::cleanText($in['form'][$f], 30);
+			}
+		}
 
 		// გრაფიკი, როგორც დადასტურების შემდეგ სია 22-ში იქნება (კალკულატორის გრაფიკის გვერდისთვის)
 		$display = [];
@@ -406,12 +515,13 @@ class Restructuring
 				'remainingBefore' => $state['remaining'],
 				'old' => $old,
 				'new' => $new,
+				'form' => $form,
 			],
 		];
 		$jsonText = json_encode($json, JSON_UNESCAPED_UNICODE);
 		if (strlen($jsonText) > self::MAX_JSON)
 		{
-			return ['status' => 400, 'TEXT' => 'გრაფიკი ძალიან დიდია შესანახად (' . count($state['rows']) . ' ძველი სტრიქონი).'];
+			return ['error' => 'გრაფიკი ძალიან დიდია შესანახად (' . count($state['rows']) . ' ძველი სტრიქონი).'];
 		}
 
 		require_once $_SERVER['DOCUMENT_ROOT'] . '/rest/local/api/calculator/helpers.php';
@@ -443,6 +553,226 @@ class Restructuring
 			'APPROVED_BY' => '',
 		];
 
+		return [
+			'error' => '',
+			'ctx' => $ctx,
+			'state' => $state,
+			'newRows' => $newRows,
+			'change' => $change,
+			'target' => $target,
+			'dealPriceBefore' => $dealPriceBefore,
+			'comment' => $comment,
+			'props' => $props,
+		];
+	}
+
+	/** სია 21-ში ჩანაწერის დამატება (+ გრაფიკის გვერდის ბმული); აბრუნებს ID-ს ან 0-ს ($error) */
+	private static function addRecord($saleId, array $props, $userId, &$error)
+	{
+		$el = new \CIBlockElement();
+		$id = (int)$el->Add([
+			'IBLOCK_ID' => self::CALC_IBLOCK,
+			'NAME' => 'რესტრუქტურიზაცია ' . (int)$saleId . ' - ' . date('d/m/Y H:i'),
+			'ACTIVE' => 'Y',
+			'CREATED_BY' => (int)$userId,
+			'MODIFIED_BY' => (int)$userId,
+			'PROPERTY_VALUES' => $props,
+		], false, false);
+		if (!$id)
+		{
+			$error = (string)$el->LAST_ERROR;
+
+			return 0;
+		}
+		// იგივე ბმული, რასაც კალკულატორის BP 22 წერს
+		\CIBlockElement::SetPropertyValuesEx($id, self::CALC_IBLOCK, [
+			'document' => '<a href="/custom/calculator/calculatorGraphPage.php?docID=' . $id . '" target="_blank">გრაფიკი</a>',
+		]);
+
+		return $id;
+	}
+
+	/**
+	 * I ეტაპი - „კალკულაციის შენახვა": ჩანაწერი სია 21-ში (DASTURI „შენახული კალკულაცია"), დასტურის გარეშე.
+	 * მისით გენერირდება ხელშეკრულების ცვლილების დოკუმენტი; კალკულატორი მას ხელახლა გახსნისას ჩატვირთავს.
+	 * @return array ['status' => 200|400, 'TEXT' => string, 'elementId' => int]
+	 */
+	public static function saveCalculation(array $in, $userId)
+	{
+		$userId = (int)$userId;
+		$p = self::prepare($in, $userId);
+		if ($p['error'] !== '')
+		{
+			return ['status' => 400, 'TEXT' => $p['error']];
+		}
+		$ctx = $p['ctx'];
+		$state = $p['state'];
+		$saleId = (int)$ctx['saleId'];
+		$props = $p['props'];
+		$props['DASTURI'] = self::ST_CALC;
+		$error = '';
+		$id = self::addRecord($saleId, $props, $userId, $error);
+		if (!$id)
+		{
+			return ['status' => 400, 'TEXT' => 'კალკულაცია ვერ შეინახა: ' . $error];
+		}
+
+		self::comment([$saleId, $ctx['asId']], 'რესტრუქტურიზაციის კალკულაცია #' . $id . ' შეინახა (I ეტაპი, დასტურის გარეშე).'
+			. "\nშეინახა: " . self::userName($userId)
+			. "\nგადახდილი: " . self::money($state['paid']) . ', დარჩენილი ვალი: ' . self::money($state['remaining'])
+			. self::priceText($p['change'], $p['dealPriceBefore'], "\n")
+			. "\nახალი გრაფიკი: " . self::newRowsText($p['newRows'])
+			. "\nშემდეგი ნაბიჯი: ხელშეკრულების ცვლილების დოკუმენტი, ხელმოწერილი დოკუმენტების ატვირთვა და დასადასტურებლად გაგზავნა (ღილაკი „რესტრუქტურიზაცია\")."
+			. "\n" . self::graphUrl($id), $userId);
+		self::log("restructuring calc $id saved for deal $saleId (as {$ctx['asId']}) by $userId, change {$p['change']}");
+
+		return [
+			'status' => 200,
+			'TEXT' => 'კალკულაცია შეინახა (#' . $id . ')',
+			'elementId' => $id,
+		];
+	}
+
+	/**
+	 * II ეტაპის დოკუმენტები ($_FILES-დან, ველების კოდებით): სავალდებულოები უნდა იყოს, ფორმატი და ზომა შემოწმდება.
+	 * @return array|null [კოდი => ფაილის მასივი (CIBlockElement-ისთვის)], null შეცდომაზე ($error)
+	 */
+	private static function collectDocs(array $files, &$error)
+	{
+		$out = [];
+		$missing = [];
+		foreach (self::DOC_FIELDS as $code => $def)
+		{
+			$f = $files[$code] ?? null;
+			$err = is_array($f) ? (int)($f['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+			if (is_array($f['name'] ?? null))
+			{
+				$err = UPLOAD_ERR_NO_FILE;
+			}
+			if ($err === UPLOAD_ERR_NO_FILE)
+			{
+				if ($def['required'])
+				{
+					$missing[] = $def['name'];
+				}
+				continue;
+			}
+			if ($err !== UPLOAD_ERR_OK || empty($f['tmp_name']) || !is_uploaded_file($f['tmp_name']))
+			{
+				$error = '„' . $def['name'] . '" ვერ აიტვირთა - სცადეთ თავიდან.';
+
+				return null;
+			}
+			$name = trim(str_replace(['/', '\\', "\0"], '_', (string)$f['name']));
+			$ext = mb_strtolower(pathinfo($name, PATHINFO_EXTENSION));
+			if (!in_array($ext, self::DOC_EXT, true))
+			{
+				$error = '„' . $def['name'] . '": დასაშვებია მხოლოდ ' . implode(', ', self::DOC_EXT) . ' ფაილი.';
+
+				return null;
+			}
+			if ((int)$f['size'] <= 0 || (int)$f['size'] > self::DOC_MAX_SIZE)
+			{
+				$error = '„' . $def['name'] . '": ფაილი ცარიელია ან 20 MB-ზე დიდია.';
+
+				return null;
+			}
+			$out[$code] = [
+				'name' => $name,
+				'size' => (int)$f['size'],
+				'tmp_name' => (string)$f['tmp_name'],
+				'type' => (string)($f['type'] ?? ''),
+				'MODULE_ID' => 'iblock',
+			];
+		}
+		if ($missing)
+		{
+			$error = 'ატვირთეთ ხელმოწერილი დოკუმენტები: ' . implode(', ', $missing) . '.';
+
+			return null;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * სია 21-ის ჩანაწერის დოკუმენტები (II ეტაპი).
+	 * @return array [['code', 'name' => ველი, 'file' => ფაილის სახელი, 'url' => სრული ბმული], ...]
+	 */
+	public static function docLinks($elementId)
+	{
+		$out = [];
+		if ((int)$elementId <= 0 || !Loader::includeModule('iblock'))
+		{
+			return $out;
+		}
+		$ob = \CIBlockElement::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'ID' => (int)$elementId, 'CHECK_PERMISSIONS' => 'N'], false, false, ['ID', 'IBLOCK_ID'])->GetNextElement();
+		if (!$ob)
+		{
+			return $out;
+		}
+		$props = $ob->GetProperties();
+		foreach (self::DOC_FIELDS as $code => $def)
+		{
+			$fileId = (int)self::rawValue($props[$code] ?? []);
+			$file = $fileId > 0 ? \CFile::GetFileArray($fileId) : null;
+			if ($file)
+			{
+				// ქართული სახელი და ჰარი ბმულში - კოდირებით, რომ კომენტარში / BP-ში ბმული არ გაწყდეს
+				$path = implode('/', array_map('rawurlencode', explode('/', (string)$file['SRC'])));
+				$out[] = [
+					'code' => $code,
+					'name' => $def['name'],
+					'file' => (string)$file['ORIGINAL_NAME'],
+					'url' => self::BASE_URL . $path,
+				];
+			}
+		}
+
+		return $out;
+	}
+
+	/** დოკუმენტების ტექსტი BP-სა და კომენტარისთვის: „- დანართი 1: https://..." */
+	private static function docLinksText(array $links)
+	{
+		$lines = [];
+		foreach ($links as $l)
+		{
+			$lines[] = '- ' . $l['name'] . ': ' . $l['url'];
+		}
+
+		return $lines ? "დოკუმენტები:\n" . implode("\n", $lines) : 'დოკუმენტები: -';
+	}
+
+	/**
+	 * II ეტაპი - „დასადასტურებლად გაგზავნა": ხელმოწერილი დოკუმენტები + ჩანაწერი სია 21-ში + დასტურის BP.
+	 * @param array $in იხ. prepare
+	 * @param array $files $_FILES (DOC_FIELDS კოდებით)
+	 * @return array ['status' => 200|400, 'TEXT' => string, 'elementId' => int]
+	 */
+	public static function saveFromCalculator(array $in, $userId, array $files = [])
+	{
+		$userId = (int)$userId;
+		$p = self::prepare($in, $userId);
+		if ($p['error'] !== '')
+		{
+			return ['status' => 400, 'TEXT' => $p['error']];
+		}
+		$error = '';
+		$docs = self::collectDocs($files, $error);
+		if ($docs === null)
+		{
+			return ['status' => 400, 'TEXT' => $error];
+		}
+		$ctx = $p['ctx'];
+		$state = $p['state'];
+		$saleId = (int)$ctx['saleId'];
+		$newRows = $p['newRows'];
+		$change = $p['change'];
+		$comment = $p['comment'];
+		$props = $p['props'] + $docs;
+		$props['DASTURI'] = self::ST_PENDING;
+
 		// ორი ერთდროული „გაგზავნა" ერთ დილზე: მეორე პირველს ელოდება და მერე ხედავს, რომ უკვე გაგზავნილია
 		$connection = Application::getConnection();
 		$lockName = 'restruct_save_' . $saleId;
@@ -457,26 +787,15 @@ class Restructuring
 			{
 				return ['status' => 400, 'TEXT' => 'ამ დილზე რესტრუქტურიზაცია უკვე გაგზავნილია დასადასტურებლად (გრაფიკი #' . $pending . ').'];
 			}
-			$el = new \CIBlockElement();
-			$id = (int)$el->Add([
-				'IBLOCK_ID' => self::CALC_IBLOCK,
-				'NAME' => 'რესტრუქტურიზაცია ' . $saleId . ' - ' . date('d/m/Y H:i'),
-				'ACTIVE' => 'Y',
-				'CREATED_BY' => $userId,
-				'MODIFIED_BY' => $userId,
-				'PROPERTY_VALUES' => $props,
-			], false, false);
+			$id = self::addRecord($saleId, $props, $userId, $error);
 			if (!$id)
 			{
-				return ['status' => 400, 'TEXT' => 'გრაფიკი ვერ შეინახა: ' . $el->LAST_ERROR];
+				return ['status' => 400, 'TEXT' => 'გრაფიკი ვერ შეინახა: ' . $error];
 			}
-			// იგივე ბმული, რასაც კალკულატორის BP 22 წერს
-			\CIBlockElement::SetPropertyValuesEx($id, self::CALC_IBLOCK, [
-				'document' => '<a href="/custom/calculator/calculatorGraphPage.php?docID=' . $id . '" target="_blank">გრაფიკი</a>',
-			]);
+			$links = self::docLinks($id);
 
 			$wfError = '';
-			$wfId = self::startWorkflow($id, $ctx, $state, $userId, $newRows, $change, $dealPriceBefore, $target, $comment, $wfError);
+			$wfId = self::startWorkflow($id, $ctx, $state, $userId, $newRows, $change, $p['dealPriceBefore'], $p['target'], $comment, $links, $wfError);
 			if (!$wfId)
 			{
 				\CIBlockElement::Delete($id);
@@ -490,19 +809,20 @@ class Restructuring
 			$connection->unlock($lockName);
 		}
 
-		self::comment([$saleId, $ctx['asId']], 'რესტრუქტურიზაციის გრაფიკი #' . $id . ' გაიგზავნა დასადასტურებლად (კალკულატორი).'
+		self::comment([$saleId, $ctx['asId']], 'რესტრუქტურიზაციის გრაფიკი #' . $id . ' გაიგზავნა დასადასტურებლად (II ეტაპი, ხელმოწერილი დოკუმენტებით).'
 			. "\nგაგზავნა: " . self::userName($userId)
 			. "\nგადახდილი: " . self::money($state['paid']) . ', დარჩენილი ვალი: ' . self::money($state['remaining'])
-			. self::priceText($change, $dealPriceBefore, "\n")
+			. self::priceText($change, $p['dealPriceBefore'], "\n")
 			. "\nახალი გრაფიკი: " . self::newRowsText($newRows)
 			. ($comment !== '' ? "\nკომენტარი: " . $comment : '')
+			. "\n" . self::docLinksText($links)
 			. "\n" . self::graphUrl($id), $userId);
-		self::log("restructuring $id sent for deal $saleId (as {$ctx['asId']}) by $userId, wf $wfId, change $change");
+		self::log("restructuring $id sent for deal $saleId (as {$ctx['asId']}) by $userId, wf $wfId, change $change, docs " . count($links));
 
 		return ['status' => 200, 'TEXT' => 'რესტრუქტურიზაცია გაიგზავნა დასადასტურებლად', 'elementId' => $id];
 	}
 
-	private static function startWorkflow($elementId, $ctx, $state, $userId, $newRows, $change, $dealPriceBefore, $target, $comment, &$error)
+	private static function startWorkflow($elementId, $ctx, $state, $userId, $newRows, $change, $dealPriceBefore, $target, $comment, array $links, &$error)
 	{
 		$templateId = (int)\COption::GetOptionString('crm', self::BP_OPTION, '0');
 		if ($templateId <= 0)
@@ -538,6 +858,7 @@ class Restructuring
 		{
 			$info[] = 'კომენტარი: ' . $comment;
 		}
+		$info[] = self::docLinksText($links);
 		$errors = [];
 		$wfId = \CBPDocument::StartWorkflow(
 			$templateId,
@@ -1420,7 +1741,133 @@ class Restructuring
 		return ['old' => $old, 'new' => $new];
 	}
 
+	// ================================================================ document generation
+
+	/**
+	 * ხელშეკრულების ცვლილების დოკუმენტის ცვლადები (crm/deal/docs-generation.php): დილის (After Sales ან გაყიდული)
+	 * ბოლო რესტრუქტურიზაცია - შენახული კალკულაცია, გაგზავნილი ან დადასტურებული.
+	 * @return array|null ['vars' => [სახელი => ტექსტი], 'rows' => სრული გრაფიკი, 'newRows' => მხოლოდ ახალი გადახდები,
+	 *                     'price' => ახალი ჯამი, 'target' => ახალი გადახდების ჯამი] (rows: [{payment, date, amount}])
+	 */
+	public static function docVariables($dealId)
+	{
+		$ctx = self::context($dealId);
+		if ($ctx['error'] !== '' || $ctx['saleId'] <= 0)
+		{
+			return null;
+		}
+		$last = self::lastRecord($ctx['saleId'], [self::ST_CALC, self::ST_PENDING, self::ST_APPROVED]);
+		$el = $last ? self::calcElement($last['ID']) : null;
+		$json = $el['json'] ?? [];
+		$r = $json['restruct'] ?? null;
+		$new = $r['new']['rows'] ?? null;
+		if (!is_array($r) || !is_array($new) || !$new)
+		{
+			return null;
+		}
+		$fmt = function ($v) {
+			return number_format((float)$v, 2, '.', ',');
+		};
+		$rows = [];
+		$newRows = [];
+		foreach ((array)($json['data'] ?? []) as $d)
+		{
+			// წარწერა როგორც სია 22-ში („პირველადი შენატანი" / „ბოლო შენატანი"): docs-generation ENG/RUS-ზე თარგმნის,
+			// GEO-ზე planText-ით „გადახდა" ხდება
+			$row = [
+				'payment' => (string)($d['payment'] ?? ''),
+				'date' => (string)($d['date'] ?? ''),
+				'amount' => round((float)($d['amount'] ?? 0), 2),
+			];
+			$rows[] = $row;
+			if (($d['paid'] ?? '') !== 'Y')
+			{
+				$newRows[] = $row;
+			}
+		}
+		$first = $new[0];
+		$lastRow = $new[count($new) - 1];
+		$change = round((float)($r['new']['change'] ?? 0), 2);
+		$price = round((float)($json['PRICE'] ?? 0), 2);
+		$target = round((float)($r['new']['target'] ?? 0), 2);
+
+		return [
+			'vars' => [
+				'RESTR_NO' => (string)$last['ID'],
+				'RESTR_DATE' => substr($last['DATE_CREATE'], 0, 10),
+				'RESTR_STATUS' => $last['DASTURI'],
+				'RESTR_OLD_PRICE' => $fmt($r['totalBefore'] ?? ($json['oldPrice'] ?? 0)),
+				'RESTR_NEW_PRICE' => $fmt($price),
+				'RESTR_PRICE_CHANGE' => ($change > 0 ? '+' : '') . $fmt($change),
+				'RESTR_PAID' => $fmt($r['paid'] ?? 0),
+				'RESTR_REMAINING_OLD' => $fmt($r['remainingBefore'] ?? 0),
+				'RESTR_REMAINING_NEW' => $fmt($target),
+				'RESTR_FIRST_PAYMENT' => $fmt($first['a']),
+				'RESTR_FIRST_PAYMENT_DATE' => (string)$first['d'],
+				'RESTR_LAST_PAYMENT' => $fmt($lastRow['a']),
+				'RESTR_LAST_PAYMENT_DATE' => (string)$lastRow['d'],
+				'RESTR_PAYMENTS_COUNT' => (string)count($new),
+			],
+			'rows' => $rows,
+			'newRows' => $newRows,
+			'price' => $price,
+			'target' => $target,
+		];
+	}
+
+	/**
+	 * სია 21-ში II ეტაპის დოკუმენტების ფაილის ველები (DOC_FIELDS), თუ არ არის. ერთჯერადი დაყენება კონსოლიდან:
+	 * Restructuring::ensureDocFields(); აბრუნებს შექმნილი ველების კოდებს.
+	 */
+	public static function ensureDocFields()
+	{
+		$created = [];
+		if (!Loader::includeModule('iblock'))
+		{
+			return $created;
+		}
+		$sort = 300;
+		foreach (self::DOC_FIELDS as $code => $def)
+		{
+			$sort += 10;
+			$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => $code])->Fetch();
+			if ($exists)
+			{
+				continue;
+			}
+			$prop = new \CIBlockProperty();
+			$id = $prop->Add([
+				'IBLOCK_ID' => self::CALC_IBLOCK,
+				'NAME' => $def['name'],
+				'CODE' => $code,
+				'PROPERTY_TYPE' => 'F',
+				'MULTIPLE' => 'N',
+				'FILE_TYPE' => implode(', ', self::DOC_EXT),
+				'ACTIVE' => 'Y',
+				'SORT' => $sort,
+			]);
+			if ($id)
+			{
+				$created[] = $code;
+			}
+			else
+			{
+				self::log("ensureDocFields $code failed: " . $prop->LAST_ERROR);
+			}
+		}
+
+		return $created;
+	}
+
 	// ================================================================ helpers
+
+	/** სია 22-ის PLAN_TYPE-ის ქართული წარწერა („პირველადი შენატანი" -> „პირველადი გადახდა"); სხვა უცვლელად */
+	public static function planText($label)
+	{
+		$label = (string)$label;
+
+		return self::PLAN_TEXT[$label] ?? $label;
+	}
 
 	/** ბინის მოკლე აღწერა: „New Depo, ბლოკი ბ, სართ. 3, #28, ბინა" */
 	public static function propertyText($deal)

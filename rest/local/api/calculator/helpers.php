@@ -690,9 +690,12 @@ if (!function_exists('calcBuildScheduleHtml')) {
 
         $html = '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;width:100%;font-family:Arial,sans-serif;font-size:13px;">';
         $html .= '<thead><tr style="background:#1e3a5f;color:#fff;"><th>#</th><th>თარიღი</th><th>თანხა ($)</th><th>დარჩენილი ძირი</th></tr></thead><tbody>';
+        // სია 22-ის PLAN_TYPE („შენატანი") რეპორტებისთვის უცვლელია, ეკრანზე ეწერება „გადახდა"
+        $planText = ['პირველადი შენატანი' => 'პირველადი გადახდა', 'ბოლო შენატანი' => 'ბოლო გადახდა'];
         foreach ($rows as $row) {
+            $payment = (string)$row['payment'];
             $html .= '<tr>';
-            $html .= '<td style="text-align:center;">' . htmlspecialchars((string)$row['payment']) . '</td>';
+            $html .= '<td style="text-align:center;">' . htmlspecialchars($planText[$payment] ?? $payment) . '</td>';
             $html .= '<td style="text-align:center;">' . htmlspecialchars((string)$row['date']) . '</td>';
             $html .= '<td style="text-align:right;">' . number_format(floatval($row['amount']), 2, '.', ',') . '</td>';
             $html .= '<td style="text-align:right;">' . number_format(floatval($row['leftToPay'] ?? 0), 2, '.', ',') . '</td>';

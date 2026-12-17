@@ -1,7 +1,10 @@
 <?php
 /**
- * კალკულატორი, რესტრუქტურიზაციის რეჟიმი (/custom/calculator/?dealid=..&restruct=Y): „გაგზავნა".
- * ჩანაწერი სია 21-ში + დასტურის BP; ლოგიკა: local/php_interface/restructuring.php (Restructuring::saveFromCalculator).
+ * კალკულატორი, რესტრუქტურიზაციის რეჟიმი (/custom/calculator/?dealid=..&restruct=Y), ორი ეტაპი:
+ *   action „save" - I ეტაპი, კალკულაციის შენახვა (JSON body), Restructuring::saveCalculation;
+ *   action „send" - II ეტაპი, დასადასტურებლად გაგზავნა (multipart: payload = JSON + ხელმოწერილი დოკუმენტები),
+ *                   Restructuring::saveFromCalculator (ჩანაწერი სია 21-ში + დასტურის BP).
+ * ლოგიკა: local/php_interface/restructuring.php.
  */
 ob_start();
 require_once($_SERVER['DOCUMENT_ROOT'] . '/bitrix/modules/main/include/prolog_before.php');
@@ -26,7 +29,9 @@ if (!is_object($USER) || !$USER->IsAuthorized())
 $json = [];
 try
 {
-	$json = \Bitrix\Main\Web\Json::decode(\Bitrix\Main\HttpRequest::getInput());
+	// multipart (ფაილებით): JSON ველში payload; სხვა შემთხვევაში JSON body
+	$raw = isset($_POST['payload']) && is_string($_POST['payload']) ? $_POST['payload'] : \Bitrix\Main\HttpRequest::getInput();
+	$json = \Bitrix\Main\Web\Json::decode($raw);
 }
 catch (\Throwable $e)
 {
@@ -45,7 +50,9 @@ session_write_close();
 
 try
 {
-	$result = Restructuring::saveFromCalculator($json, (int)$USER->GetID());
+	$result = ($json['action'] ?? 'send') === 'save'
+		? Restructuring::saveCalculation($json, (int)$USER->GetID())
+		: Restructuring::saveFromCalculator($json, (int)$USER->GetID(), $_FILES);
 }
 catch (\Throwable $e)
 {

@@ -885,6 +885,25 @@ if (!empty($_POST)) {
         $fullarr[] = array('VarName' => 'grapik_eng', 'VarValue' => !empty($scheduleData) ? generateScheduleTable($scheduleData, $fasdaklebuli, 'ENG') : '', 'VarType' => 'T');
         $fullarr[] = array('VarName' => 'grapik_rus', 'VarValue' => !empty($scheduleData) ? generateScheduleTable($scheduleData, $fasdaklebuli, 'RUS') : '', 'VarType' => 'T');
 
+        // ---- რესტრუქტურიზაცია: ბოლო შენახული / გაგზავნილი / დადასტურებული კალკულაცია (სია 21) ----
+        // ხელშეკრულების ცვლილების დოკუმენტისთვის: $RESTR_...$ ცვლადები და ცხრილები restr_grapik_* (სრული გრაფიკი,
+        // გადახდილი ნაწილით) და restr_new_grapik_* (მხოლოდ ახალი გადახდები). local/php_interface/restructuring.php
+        $restr = class_exists('Restructuring') ? Restructuring::docVariables((int)$deal['ID']) : null;
+        foreach (($restr['vars'] ?? array()) as $restrName => $restrValue) {
+            $fullarr[] = array('VarName' => '$' . $restrName . '$', 'VarValue' => $restrValue);
+        }
+        // ქართულ ცხრილში „შენატანი" -> „გადახდა" (ENG/RUS-ს generateScheduleTable თვითონ თარგმნის)
+        $restrGeo = function ($rows) {
+            foreach ($rows as $k => $row) $rows[$k]['payment'] = Restructuring::planText($row['payment']);
+            return $rows;
+        };
+        foreach (array('GEO' => 'geo', 'ENG' => 'eng', 'RUS' => 'rus') as $restrLang => $restrSuffix) {
+            $restrRows = $restr ? ($restrLang === 'GEO' ? $restrGeo($restr['rows']) : $restr['rows']) : array();
+            $restrNew  = $restr ? ($restrLang === 'GEO' ? $restrGeo($restr['newRows']) : $restr['newRows']) : array();
+            $fullarr[] = array('VarName' => 'restr_grapik_' . $restrSuffix, 'VarValue' => $restr ? generateScheduleTable($restrRows, $restr['price'], $restrLang) : '', 'VarType' => 'T');
+            $fullarr[] = array('VarName' => 'restr_new_grapik_' . $restrSuffix, 'VarValue' => $restr ? generateScheduleTable($restrNew, $restr['target'], $restrLang) : '', 'VarType' => 'T');
+        }
+
         // ---- Products table ----
         $fullarr[] = array('VarName' => 'products_geo', 'VarValue' => generateProductsTable($deal['ID'], true),  'VarType' => 'T');
         $fullarr[] = array('VarName' => 'products_eng', 'VarValue' => generateProductsTable($deal['ID'], false), 'VarType' => 'T');

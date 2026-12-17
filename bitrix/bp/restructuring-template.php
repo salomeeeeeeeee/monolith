@@ -7,8 +7,10 @@
  *   $id = CBPWorkflowTemplateLoader::Add($fields, true);  // systemImport, თორემ "PHP კოდი" ბლოკი არ ვალიდირდება
  *   COption::SetOptionString('crm', 'restructuring_bp_template', $id);
  *
- * ნაკადი: კალკულატორი (/custom/calculator/?dealid=..&restruct=Y) -> rest/local/api/calculator/saveRestructuring.php
- *   -> Restructuring::saveFromCalculator (ჩანაწერი სია 21-ში, DASTURI „დასადასტურებელი") -> BP (პარამეტრები ქვემოთ)
+ * ნაკადი (ორი ეტაპი): კალკულატორი (/custom/calculator/?dealid=..&restruct=Y) -> rest/local/api/calculator/saveRestructuring.php
+ *   I. „კალკულაციის შენახვა" -> Restructuring::saveCalculation (სია 21, DASTURI „შენახული კალკულაცია", BP არ ეშვება);
+ *   II. ხელმოწერილი დოკუმენტები + „დასადასტურებლად გაგზავნა" -> Restructuring::saveFromCalculator (ჩანაწერი სია 21-ში
+ *       დოკუმენტებით, DASTURI „დასადასტურებელი") -> BP (პარამეტრები ქვემოთ; requestInfo-ში დოკუმენტების ბმულებიც არის)
  *   1) დასტური: ნუკი (user 9) ან ადმინი (user 1, user 3) - რომელიმე ერთის დასტური საკმარისია (ApproveType any)
  *   2) ორივე შტოში ჯერ ცვლადები decisionUser / decisionComment (LastApprover / LastApproverComment),
  *      მერე "PHP კოდი": Restructuring::bpDecision($this, true|false)

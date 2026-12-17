@@ -275,6 +275,9 @@ foreach ($conditionElements as $element) {
         @media (max-width: 1100px) { .form-grid { grid-template-columns: repeat(4, 1fr); } }
         @media (max-width: 600px)  { .form-grid { grid-template-columns: 1fr; } }
         @media (max-width: 600px)  { .form-grid.grid-5 { grid-template-columns: 1fr; } }
+        /* თვეების რაოდენობა - ბოლო სვეტში, განვადების თარიღების ქვეშ */
+        .form-grid .field.col-last { grid-column: 4; }
+        @media (max-width: 600px)  { .form-grid .field.col-last { grid-column: auto; } }
         /* ორ ხაზზე გადასული დასახელების დროს ველები მაინც ერთ ხაზზე დარჩეს */
         .field { display: flex; flex-direction: column; justify-content: flex-end; }
         /* letter-spacing ქართულ ასოებს არაფერს მატებს და გრძელ დასახელებას მეორე ხაზზე აგდებდა */
@@ -366,6 +369,25 @@ foreach ($conditionElements as $element) {
         .restruct-note { margin: 14px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
         .table-graph tr.paid-row td { background: #f1f5f9; color: var(--muted); }
         .table-graph tr.paid-row input { background: #f1f5f9; color: var(--muted); }
+        /* რესტრუქტურიზაცია, ორი ეტაპი: ნაბიჯები, შენახული კალკულაცია, ხელმოწერილი დოკუმენტები */
+        .restruct-steps { margin: 0 0 14px; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+        .restruct-steps b { color: var(--text); }
+        .saved-calc { padding: 12px 14px; border-radius: 8px; font-size: 12.5px; line-height: 1.5; margin-bottom: 16px; }
+        .saved-calc.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+        .saved-calc.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+        .saved-calc a { color: inherit; font-weight: 700; }
+        .doc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+        @media (max-width: 1100px) { .doc-grid { grid-template-columns: repeat(2, 1fr); } }
+        @media (max-width: 600px)  { .doc-grid { grid-template-columns: 1fr; } }
+        .doc-grid input[type=file] { height: auto; padding: 7px 8px; font-size: 12px; }
+        .doc-grid .req { color: #dc2626; }
+        .btn-calc-save {
+            background: #fff; color: var(--primary-dark); border: 1.5px solid var(--primary);
+            border-radius: 10px; padding: 10px 24px; font-size: 14px; font-weight: 600; cursor: pointer;
+        }
+        .btn-calc-save:hover { background: #eef2ff; }
+        .btn-calc-save:disabled { opacity: 0.6; cursor: not-allowed; }
+        .send-hint { align-self: center; font-size: 12px; color: #b45309; }
 
     </style>
 </head>
@@ -380,6 +402,9 @@ foreach ($conditionElements as $element) {
 </div>
 
 <div id="errors"></div>
+<?php if ($restruct): ?>
+<div id="savedCalcInfo" class="saved-calc hidden"></div>
+<?php endif; ?>
 <p id="confirmTXT" class="confirm-msg hidden">* განვადება საჭიროებს დასტურს</p>
 
 <!-- საინფორმაციო ველები -->
@@ -524,44 +549,44 @@ foreach ($conditionElements as $element) {
     </div>
 </div>
 
-<!-- გადახდები -->
+<!-- გადახდები: 1-ლი ხაზი - პირველი გადახდა და განვადების დაწყება, მის ქვეშ - ბოლო გადახდა და განვადების დასრულება -->
 <div class="card-panel">
     <div class="form-grid">
         <div class="field">
-            <label><?= $restruct ? 'პირველი გადახდის თარიღი' : 'პირველადი შენატანის თარიღი' ?></label>
+            <label><?= $restruct ? 'პირველი გადახდის თარიღი' : 'პირველადი გადახდის თარიღი' ?></label>
             <input id="advancePayDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
         </div>
         <div class="field">
-            <label><?= $restruct ? 'პირველი გადახდა ($)' : 'პირველადი შენატანი ($)' ?></label>
+            <label><?= $restruct ? 'პირველი გადახდა ($)' : 'პირველადი გადახდა ($)' ?></label>
             <input id="advancePayment" inputmode="decimal" oninput="onAdvanceChange('amount')" onkeypress="return isNumericKey(event)">
         </div>
         <div class="field">
-            <label><?= $restruct ? 'პირველი გადახდა (% დარჩენილიდან)' : 'პირველადი შენატანი (%)' ?></label>
+            <label><?= $restruct ? 'პირველი გადახდა (% დარჩენილიდან)' : 'პირველადი გადახდა (%)' ?></label>
             <input id="advancePaymentPercent" inputmode="decimal" oninput="onAdvanceChange('percent')" onkeypress="return isNumericKey(event)">
         </div>
         <div class="field" id="fieldStartDate">
             <label>განვადების დაწყების თარიღი</label>
             <input id="startDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
         </div>
+        <div class="field" id="fieldLastPayDate">
+            <label>ბოლო გადახდის თარიღი</label>
+            <input id="lastPayDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
+        </div>
+        <div class="field" id="fieldLastPayment">
+            <label>ბოლო გადახდა ($)</label>
+            <input id="lastPayment" inputmode="decimal" oninput="onLastChange('amount')" onkeypress="return isNumericKey(event)">
+        </div>
+        <div class="field" id="fieldLastPaymentPercent">
+            <label><?= $restruct ? 'ბოლო გადახდა (% დარჩენილიდან)' : 'ბოლო გადახდა (%)' ?></label>
+            <input id="lastPaymentPercent" inputmode="decimal" oninput="onLastChange('percent')" onkeypress="return isNumericKey(event)">
+        </div>
         <div class="field" id="fieldEndDate">
             <label>განვადების დასრულების თარიღი</label>
             <input id="endDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
         </div>
-        <div class="field" id="fieldLastPayment">
-            <label>ბოლო შენატანი ($)</label>
-            <input id="lastPayment" inputmode="decimal" oninput="onLastChange('amount')" onkeypress="return isNumericKey(event)">
-        </div>
-        <div class="field" id="fieldLastPaymentPercent">
-            <label><?= $restruct ? 'ბოლო შენატანი (% დარჩენილიდან)' : 'ბოლო შენატანი (%)' ?></label>
-            <input id="lastPaymentPercent" inputmode="decimal" oninput="onLastChange('percent')" onkeypress="return isNumericKey(event)">
-        </div>
-        <div class="field" id="fieldMonthAmount">
+        <div class="field col-last" id="fieldMonthAmount">
             <label>გადასანაწილებელი თვეების რაოდენობა</label>
             <input id="monthAmount" inputmode="numeric" placeholder="მაგ. 60" oninput="onMonthAmountChange()" onkeypress="return isNumericKey(event)">
-        </div>
-        <div class="field" id="fieldLastPayDate">
-            <label>ბოლო შენატანის თარიღი</label>
-            <input id="lastPayDate" type="text" class="date-field" placeholder="dd/mm/YYYY" autocomplete="off" readonly>
         </div>
     </div>
     <div class="form-grid" style="margin-top:14px;<?= $restruct ? '' : ' display:none;' ?>">
@@ -572,6 +597,26 @@ foreach ($conditionElements as $element) {
     </div>
 </div>
 
+<?php if ($restruct): ?>
+<!-- რესტრუქტურიზაცია, ორი ეტაპი: I - კალკულაციის შენახვა, II - ხელმოწერილი დოკუმენტები და დასადასტურებლად გაგზავნა -->
+<div class="card-panel">
+    <h3>ხელმოწერილი დოკუმენტები</h3>
+    <ol class="restruct-steps">
+        <li><b>კალკულაციის შენახვა</b> - გამოთვალეთ გრაფიკი და შეინახეთ (დასტური არ სჭირდება). შენახული კალკულაციით დილიდან გენერირდება ხელშეკრულების ცვლილების დოკუმენტი.</li>
+        <li><b>დასადასტურებლად გაგზავნა</b> - ხელმოწერის შემდეგ ატვირთეთ დოკუმენტები და გააგზავნეთ. დაადასტურებს ნუკი ან ადმინი, მერე შეიცვლება გრაფიკი.</li>
+    </ol>
+    <div class="doc-grid">
+        <?php foreach (Restructuring::DOC_FIELDS as $docCode => $docDef): ?>
+        <div class="field">
+            <label><?= htmlspecialcharsbx($docDef['name']) ?><?= $docDef['required'] ? ' <span class="req">*</span>' : ' (არასავალდებულო)' ?></label>
+            <input type="file" class="doc-input" data-code="<?= $docCode ?>" data-name="<?= htmlspecialcharsbx($docDef['name']) ?>"
+                   data-required="<?= $docDef['required'] ? '1' : '' ?>" accept=".<?= implode(',.', Restructuring::DOC_EXT) ?>" onchange="updateSendState()">
+        </div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php if (!$restruct): ?>
 <div style="position:fixed; top:16px; right:16px; z-index:9999; display:flex; gap:8px;">
     <button class="btn-offer-ka" onclick="openOffer('ka')">🇬🇪 ქართული ოფერი</button>
@@ -581,7 +626,13 @@ foreach ($conditionElements as $element) {
 
 <div class="actions">
     <button class="btn-calc" onclick="getAndFillGraph()">გამოთვლა</button>
+    <?php if ($restruct): ?>
+    <button class="btn-calc-save hidden" id="saveCalcBTN" onclick="saveRestructCalc()">კალკულაციის შენახვა</button>
+    <?php endif; ?>
     <button class="btn-save hidden" id="saveBTN" onclick="saveGraph()">შენახვა</button>
+    <?php if ($restruct): ?>
+    <span class="send-hint hidden" id="sendHint"></span>
+    <?php endif; ?>
 </div>
 
 <table id="graphData" class="table-graph"></table>
@@ -618,8 +669,17 @@ const CONFIG = {
         'paidRows' => $restructPaidRows,
         'typed' => $restruct['typed'],
         'nextNo' => $restruct['nextNo'],
+        // I ეტაპის შენახული კალკულაცია (ჩასატვირთად), null თუ არ არის
+        'saved' => $restruct['saved'],
     ], JSON_UNESCAPED_UNICODE) : 'null' ?>,
 };
+
+// სია 22-ის PLAN_TYPE რეპორტებისთვის უცვლელია („შენატანი"), ეკრანზე ეწერება „გადახდა"
+const PLAN_TEXT = { 'პირველადი შენატანი': 'პირველადი გადახდა', 'ბოლო შენატანი': 'ბოლო გადახდა' };
+function planText(label) { return PLAN_TEXT[label] || label; }
+// რესტრუქტურიზაციის კალკულაციაში შესანახი ველები (ხელახლა ჩასატვირთად)
+const RESTRUCT_FORM_FIELDS = ['price', 'discountNum', 'discountPerSqm', 'discountPercent', 'period', 'advancePayDate', 'advancePayment',
+    'advancePaymentPercent', 'startDate', 'endDate', 'lastPayment', 'lastPaymentPercent', 'monthAmount', 'lastPayDate'];
 
 // Stores the saved dataID returned from saveGraphEndRunWorkflow.php
 let savedDataID = null;
@@ -645,6 +705,7 @@ document.addEventListener('DOMContentLoaded', () => {
     onPaymentModeChange();
     setDateValue('startDate', dateAddMonth(today(), 1));
     setDateValue('advancePayDate', today());
+    if (CONFIG.restruct && CONFIG.restruct.saved) loadSavedCalc(CONFIG.restruct.saved);
 });
 
 function openOffer(lang) {
@@ -846,12 +907,12 @@ function validateAdvanceRange() {
     const r = d.advanceRange;
     const adv = parseFormattedNumber(getValue('advancePaymentPercent'));
     const last = parseFormattedNumber(getValue('lastPaymentPercent'));
-    if (adv < r.min) return `"${d.name}" პირობაზე პირველადი შენატანი უნდა იყოს მინიმუმ ${r.min}%`;
+    if (adv < r.min) return `"${d.name}" პირობაზე პირველადი გადახდა უნდა იყოს მინიმუმ ${r.min}%`;
     if (r.maxExclusive ? adv >= r.max : adv > r.max) {
-        return `"${d.name}" პირობაზე პირველადი შენატანი უნდა იყოს `
+        return `"${d.name}" პირობაზე პირველადი გადახდა უნდა იყოს `
             + (r.maxExclusive ? `${r.max}%-ზე ნაკლები` : `მაქსიმუმ ${r.max}%`);
     }
-    if (adv + last > 100) return 'პირველადი და ბოლო შენატანი ერთად 100%-ს აღემატება';
+    if (adv + last > 100) return 'პირველადი და ბოლო გადახდა ერთად 100%-ს აღემატება';
     return '';
 }
 
@@ -1057,11 +1118,10 @@ async function getAndFillGraph() {
             showError('');
             fillGraph(data, mode === 'customType');
             updateSaveButtonText();
-            if (CONFIG.dealID) show('saveBTN');
-            else hide('saveBTN');
+            toggleSave(!!CONFIG.dealID);
         } else {
             showError(data.errorTXT || 'გამოთვლა ვერ მოხერხდა');
-            hide('saveBTN');
+            toggleSave(false);
             clearGraph();
         }
     } catch (e) {
@@ -1095,7 +1155,7 @@ function fillGraph(data, editable) {
     rows.forEach(row => {
         if (!isAdvanceRow(row) && !isLastRow(row)) installmentNum++;
         const label = paymentLabel(row, installmentNum);
-        html += `<tr data-payment="${label}"><td>${label}</td>`;
+        html += `<tr data-payment="${label}"><td>${planText(label)}</td>`;
         html += `<td><input type="text" class="date-field" value="${row.date}" ${editable ? '' : 'disabled'} readonly></td>`;
         html += `<td><input value="${formatNumber(row.amount)}" ${editable ? '' : 'disabled'} oninput="recalculateDebt()"></td>`;
         html += `<td>${formatNumber(row.leftToPay)}</td></tr>`;
@@ -1109,6 +1169,7 @@ function fillGraph(data, editable) {
 
 // რესტრუქტურიზაცია: ჯერ გადახდილი (ჩაკეტილი) სტრიქონები, მერე ახალი გადახდები (რედაქტირებადი).
 // წარწერა ისეთივეა, როგორც სია 22-ში ჩაიწერება: ნომერი გრძელდება გადახდილი სტრიქონების ნომრიდან.
+// row.type (first|inst|last) შენახული კალკულაციიდან მოდის; სხვა შემთხვევაში ველებიდან განისაზღვრება.
 function fillRestructGraph(data) {
     const R = CONFIG.restruct;
     const total = parseFormattedNumber(getValue('price'));
@@ -1119,16 +1180,17 @@ function fillRestructGraph(data) {
     R.paidRows.forEach(p => {
         left -= p.a;
         const label = escHtml(p.label || 'გადახდილი');
-        html += `<tr class="paid-row" data-paid="1" data-payment="${label}"><td>${label} ✓</td>`;
+        html += `<tr class="paid-row" data-paid="1" data-payment="${label}"><td>${planText(label)} ✓</td>`;
         html += `<td><input type="text" value="${escHtml(p.d)}" disabled></td>`;
         html += `<td><input value="${formatNumber(p.a)}" disabled></td>`;
         html += `<td>${formatNumber(left)}</td></tr>`;
     });
     rows.forEach(row => {
-        const type = isLastRow(row) ? 'last' : (isAdvanceRow(row) ? 'first' : 'inst');
+        const type = ['first', 'inst', 'last'].includes(row.type) ? row.type
+            : (isLastRow(row) ? 'last' : (isAdvanceRow(row) ? 'first' : 'inst'));
         const label = !R.typed ? '' : (type === 'last' ? 'ბოლო შენატანი' : String(no++));
         left -= row.amount;
-        html += `<tr data-type="${type}" data-payment="${label}"><td>${label}</td>`;
+        html += `<tr data-type="${type}" data-payment="${label}"><td>${planText(label)}</td>`;
         html += `<td><input type="text" class="date-field" value="${row.date}" readonly></td>`;
         html += `<td><input value="${formatNumber(row.amount)}" oninput="recalculateDebt()"></td>`;
         html += `<td>${formatNumber(left)}</td></tr>`;
@@ -1146,32 +1208,59 @@ function updateSaveButtonText() {
     btn.textContent = getValue('paymentMode') === 'customType' ? 'გაგზავნა' : 'შენახვა';
 }
 
-// რესტრუქტურიზაცია: ახალი გადახდები + მონაცემები სერვერზე (სია 21 + დასტურის BP)
-async function saveRestructuring() {
-    if (isSaving) return;
+// შენახვის ღილაკ(ებ)ი: რესტრუქტურიზაციაში ორი - „კალკულაციის შენახვა" (I) და „დასადასტურებლად გაგზავნა" (II)
+function toggleSave(on) {
+    (on ? show : hide)('saveBTN');
+    if (CONFIG.restruct) {
+        (on ? show : hide)('saveCalcBTN');
+        updateSendState();
+    }
+}
+
+// II ეტაპი: სავალდებულო დოკუმენტების გარეშე გაგზავნა არ შეიძლება
+function missingDocs() {
+    return Array.from(document.querySelectorAll('.doc-input'))
+        .filter(el => el.dataset.required && !el.files.length)
+        .map(el => el.dataset.name);
+}
+function updateSendState() {
+    if (!CONFIG.restruct) return;
+    const btn = document.getElementById('saveBTN');
+    const hint = document.getElementById('sendHint');
+    const missing = missingDocs();
+    btn.disabled = isSaving || missing.length > 0;
+    hint.textContent = missing.length ? 'გაგზავნისთვის ატვირთეთ: ' + missing.join(', ') : '';
+    hint.classList.toggle('hidden', btn.classList.contains('hidden') || !missing.length);
+}
+
+// რესტრუქტურიზაციის მონაცემები სერვერისთვის (ორივე ეტაპი); null - შეცდომა (უკვე ნაჩვენებია)
+function restructPayload(action) {
     const R = CONFIG.restruct;
     const price = parseFormattedNumber(getValue('price'));
     const tbody = document.querySelector('#graphData tbody');
-    if (!tbody || !tbody.rows.length) { alert('გთხოვთ ჯერ გამოთვალოთ გრაფიკი'); return; }
+    if (!tbody || !tbody.rows.length) { alert('გთხოვთ ჯერ გამოთვალოთ გრაფიკი'); return null; }
 
     const newRows = Array.from(tbody.rows).filter(row => !row.dataset.paid).map(row => ({
         date: row.cells[1].querySelector('input').value,
         amount: parseFormattedNumber(row.cells[2].querySelector('input').value),
         type: row.dataset.type || 'inst',
     }));
-    if (!newRows.length) { alert('ახალი გრაფიკი ცარიელია'); return; }
+    if (!newRows.length) { alert('ახალი გრაფიკი ცარიელია'); return null; }
     const dist = distBase();
     const newSum = Math.round(newRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
     if (Math.abs(newSum - dist) > 0.009) {
         alert('ახალი გადახდების ჯამი (' + formatNumber(newSum) + ') არ ემთხვევა გადასანაწილებელ თანხას (' + formatNumber(dist) + ')');
-        return;
+        return null;
     }
 
     const adv = parseFormattedNumber(getValue('advancePayment'));
     const last = parseFormattedNumber(getValue('lastPayment'));
     const pct = v => dist > 0 ? ((v / dist) * 100).toFixed(2) : '0';
     const distributed = dist - adv - last;
-    const savingJson = {
+    const form = {};
+    RESTRUCT_FORM_FIELDS.forEach(id => { form[id] = getValue(id); });
+    return {
+        action: action,
         sessid: R.sessid,
         dealId: R.openedFrom,
         hash: R.hash,
@@ -1181,31 +1270,101 @@ async function saveRestructuring() {
         period: getValue('period'),
         comment: getValue('commentInput'),
         rows: newRows,
+        form: form,
         advancePayment: `${adv} $ / ${pct(adv)} %`,
         lastPayment: `${last} $ / ${pct(last)} %`,
         DistributedPayment: `${distributed.toFixed(2)} $ / ${pct(distributed)} %`,
     };
+}
 
-    isSaving = true;
-    const saveBtn = document.getElementById('saveBTN');
-    const saveBtnText = saveBtn.textContent;
-    saveBtn.disabled = true;
-    saveBtn.textContent = 'იგზავნება...';
+function showLoading(title) {
     Swal.fire({
-        title: 'იგზავნება...',
+        title: title,
         text: 'გთხოვთ დაელოდოთ',
         allowOutsideClick: false,
         allowEscapeKey: false,
         showConfirmButton: false,
         didOpen: () => Swal.showLoading(),
     });
+}
 
+function graphLink(id) {
+    return `<a href="/custom/calculator/calculatorGraphPage.php?docID=${parseInt(id)}" target="_blank">#${parseInt(id)}</a>`;
+}
+
+function setSavedInfo(html, warn) {
+    const el = document.getElementById('savedCalcInfo');
+    if (!el) return;
+    el.innerHTML = html;
+    el.className = 'saved-calc ' + (warn ? 'warn' : 'ok') + (html ? '' : ' hidden');
+}
+
+// I ეტაპი - კალკულაციის შენახვა (დასტურის გარეშე)
+async function saveRestructCalc() {
+    if (isSaving) return;
+    const payload = restructPayload('save');
+    if (!payload) return;
+
+    isSaving = true;
+    const btn = document.getElementById('saveCalcBTN');
+    btn.disabled = true;
+    updateSendState();
+    showLoading('ინახება...');
     try {
         const res = await fetch('/rest/local/api/calculator/saveRestructuring.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify(savingJson),
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.status === 200) {
+            setSavedInfo(`კალკულაცია ${graphLink(data.elementId)} შეინახა. შემდეგი ნაბიჯი: დილიდან დააგენერირეთ ხელშეკრულების ცვლილების დოკუმენტი, `
+                + `ხელმოწერის შემდეგ ატვირთეთ დოკუმენტები და დააჭირეთ „დასადასტურებლად გაგზავნა"-ს.`, false);
+        }
+        await Swal.fire({
+            icon: data.status === 200 ? 'success' : 'warning',
+            title: data.TEXT,
+            text: data.status === 200 ? 'შემდეგი ნაბიჯი: ხელშეკრულების ცვლილების დოკუმენტი და ხელმოწერილი დოკუმენტების ატვირთვა.' : '',
+            confirmButtonColor: '#4f46e5'
+        });
+    } catch (e) {
+        Swal.close();
+        alert('შენახვა ვერ მოხერხდა');
+    } finally {
+        isSaving = false;
+        btn.disabled = false;
+        updateSendState();
+    }
+}
+
+// II ეტაპი - ხელმოწერილი დოკუმენტები + ახალი გადახდები სერვერზე (სია 21 + დასტურის BP)
+async function saveRestructuring() {
+    if (isSaving) return;
+    const missing = missingDocs();
+    if (missing.length) { alert('გაგზავნისთვის ატვირთეთ: ' + missing.join(', ')); return; }
+    const payload = restructPayload('send');
+    if (!payload) return;
+
+    const fd = new FormData();
+    fd.append('payload', JSON.stringify(payload));
+    document.querySelectorAll('.doc-input').forEach(el => {
+        if (el.files.length) fd.append(el.dataset.code, el.files[0], el.files[0].name);
+    });
+
+    isSaving = true;
+    const saveBtn = document.getElementById('saveBTN');
+    const saveBtnText = saveBtn.textContent;
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'იგზავნება...';
+    document.getElementById('saveCalcBTN').disabled = true;
+    showLoading('იგზავნება...');
+
+    try {
+        const res = await fetch('/rest/local/api/calculator/saveRestructuring.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: fd,
         });
         const data = await res.json();
         const swalResult = await Swal.fire({
@@ -1214,7 +1373,8 @@ async function saveRestructuring() {
             confirmButtonColor: '#4f46e5'
         });
         if (data.status === 200) {
-            hide('saveBTN');
+            toggleSave(false);
+            setSavedInfo('', false);
             if (swalResult.isConfirmed) {
                 refreshDealPage();
             }
@@ -1224,9 +1384,38 @@ async function saveRestructuring() {
         alert('გაგზავნა ვერ მოხერხდა');
     } finally {
         isSaving = false;
-        saveBtn.disabled = false;
         saveBtn.textContent = saveBtnText;
+        document.getElementById('saveCalcBTN').disabled = false;
+        updateSendState();
     }
+}
+
+// შენახული კალკულაციის (I ეტაპი) ჩატვირთვა: ველები და გრაფიკი, როგორც შეინახა
+function loadSavedCalc(s) {
+    const when = escHtml(s.date) + (s.author ? ', ' + escHtml(s.author) : '');
+    if (s.stale) {
+        setSavedInfo(`შენახული კალკულაცია ${graphLink(s.id)} (${when}) მოძველდა - შენახვის შემდეგ დილის გრაფიკი ან გადახდები შეიცვალა. `
+            + 'გამოთვალეთ და შეინახეთ თავიდან (ხელშეკრულების ცვლილების დოკუმენტიც თავიდან უნდა დაგენერირდეს).', true);
+        return;
+    }
+    if (s.form.price) {
+        setValue('price', s.form.price);
+        onRestructPriceInput();
+    }
+    RESTRUCT_FORM_FIELDS.forEach(id => {
+        if (id !== 'price' && s.form[id] !== undefined) setValue(id, s.form[id]);
+    });
+    if (s.form.period === undefined && s.period) setValue('period', s.period);
+    setValue('commentInput', s.comment || '');
+    fillRestructGraph({ result: s.rows });
+    updateSaveButtonText();
+    toggleSave(true);
+    let html = `ჩატვირთულია შენახული კალკულაცია ${graphLink(s.id)} (${when}). ხელმოწერილი დოკუმენტების ატვირთვის შემდეგ გააგზავნეთ დასადასტურებლად; `
+        + 'გრაფიკის შესაცვლელად გამოთვალეთ და შეინახეთ თავიდან.';
+    if (s.past) {
+        html += '<br><b>ყურადღება:</b> ახალი გრაფიკის პირველი გადახდის თარიღი უკვე გავიდა - შეცვალეთ თარიღი და გამოთვალეთ თავიდან.';
+    }
+    setSavedInfo(html, !!s.past);
 }
 
 async function saveGraph() {
@@ -1365,8 +1554,7 @@ function recalculateDebt() {
         if (row.cells[3]) row.cells[3].textContent = formatNumber(Math.max(0, price - paid));
     });
     if (!CONFIG.dealID) { hide('saveBTN'); return; }
-    if (Math.abs(sum - price) <= 0.05) show('saveBTN');
-    else hide('saveBTN');
+    toggleSave(Math.abs(sum - price) <= 0.05);
 }
 
 // ── helpers ──
@@ -1425,7 +1613,7 @@ function showError(msg) {
 }
 function clearGraph() {
     document.getElementById('graphData').innerHTML = '';
-    hide('saveBTN');
+    toggleSave(false);
     savedDataID = null;
 }
 function disableFields(ids) {
