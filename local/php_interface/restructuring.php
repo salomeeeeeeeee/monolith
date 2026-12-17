@@ -72,10 +72,12 @@ class Restructuring
 	const DOC_MAX_SIZE = 20971520;
 	const DOC_MAX_FILES = 20;
 	/** სია 18 „ხელშეკრულებები" (დილის ტაბი): DEAL_ID - გაყიდული დილი (უპრეფიქსო ID), AGREEMENT - ფაილი, სახელი „#ბინის ნომერი".
-	 *  დადასტურებული რესტრუქტურიზაციის დოკუმენტები აქაც ემატება (copyDocsToContracts) */
+	 *  დადასტურებული რესტრუქტურიზაციის დოკუმენტები აქაც ემატება (copyDocsToContracts); AS_DEAL_ID - After Sales დილი
+	 *  (ensureContractsAsDealField), რომ იგივე ჩანაწერი After Sales დილის „ხელშეკრულებების" ტაბშიც ჩანდეს */
 	const CONTRACTS_IBLOCK = 18;
 	const F18_DEAL = 'DEAL_ID';
 	const F18_FILE = 'AGREEMENT';
+	const F18_AS_DEAL = 'AS_DEAL_ID';
 	/** კალკულატორის ველები, რომლებიც შენახულ კალკულაციაში ინახება (ხელახლა ჩასატვირთად) */
 	const FORM_FIELDS = ['price', 'discountNum', 'discountPerSqm', 'discountPercent', 'period', 'advancePayDate', 'advancePayment',
 		'advancePaymentPercent', 'startDate', 'endDate', 'lastPayment', 'lastPaymentPercent', 'monthAmount', 'lastPayDate'];
@@ -769,11 +771,12 @@ class Restructuring
 	}
 
 	/**
-	 * დადასტურების შემდეგ II ეტაპის (ხელმოწერილი) დოკუმენტები გაყიდული დილის „ხელშეკრულებების" ტაბში (სია 18):
-	 * თითო ფაილზე ერთი ჩანაწერი („#ბინის ნომერი - რესტრუქტურიზაცია #ID"), ფაილის ასლით - რესტრუქტურიზაციის
-	 * ჩანაწერისგან დამოუკიდებლად. შეცდომა დადასტურებას არ აჩერებს (მხოლოდ ლოგში). აბრუნებს დამატებული ფაილების რაოდენობას.
+	 * დადასტურების შემდეგ II ეტაპის (ხელმოწერილი) დოკუმენტები „ხელშეკრულებების" ტაბში (სია 18): თითო ფაილზე ერთი
+	 * ჩანაწერი („#ბინის ნომერი - რესტრუქტურიზაცია #ID"), ფაილის ასლით - რესტრუქტურიზაციის ჩანაწერისგან დამოუკიდებლად.
+	 * ჩანაწერი მიბმულია გაყიდულ დილზე (DEAL_ID) და After Sales დილზე (AS_DEAL_ID) - ჩანს ორივე დილის ტაბში.
+	 * შეცდომა დადასტურებას არ აჩერებს (მხოლოდ ლოგში). აბრუნებს დამატებული ფაილების რაოდენობას.
 	 */
-	private static function copyDocsToContracts($elementId, $saleId, $userId)
+	private static function copyDocsToContracts($elementId, $saleId, $asId, $userId)
 	{
 		$added = 0;
 		try
@@ -800,6 +803,11 @@ class Restructuring
 					continue;
 				}
 				$file['MODULE_ID'] = 'iblock';
+				$values = [self::F18_DEAL => $saleId, self::F18_FILE => $file];
+				if ($asId > 0)
+				{
+					$values[self::F18_AS_DEAL] = $asId;
+				}
 				$el = new \CIBlockElement();
 				$id = (int)$el->Add([
 					'IBLOCK_ID' => self::CONTRACTS_IBLOCK,
@@ -807,7 +815,7 @@ class Restructuring
 					'ACTIVE' => 'Y',
 					'CREATED_BY' => (int)$userId ?: 1,
 					'MODIFIED_BY' => (int)$userId ?: 1,
-					'PROPERTY_VALUES' => [self::F18_DEAL => $saleId, self::F18_FILE => $file],
+					'PROPERTY_VALUES' => $values,
 				], false, false);
 				if ($id > 0)
 				{
@@ -818,7 +826,7 @@ class Restructuring
 					self::log("restructuring $elementId: contracts list add failed: " . $el->LAST_ERROR);
 				}
 			}
-			self::log("restructuring $elementId: $added document(s) added to contracts list (deal $saleId)");
+			self::log("restructuring $elementId: $added document(s) added to contracts list (deal $saleId, as $asId)");
 		}
 		catch (\Throwable $e)
 		{
@@ -1106,12 +1114,12 @@ class Restructuring
 			$summary = self::applySchedule($el['json'], (int)$elementId);
 			\CIBlockElement::SetPropertyValuesEx($elementId, self::CALC_IBLOCK, self::decisionProps(self::ST_APPROVED, $userId));
 			$result = 'რესტრუქტურიზაცია #' . $elementId . ' დადასტურდა, განვადების გრაფიკი შეიცვალა (' . $summary . ').';
-			$copied = self::copyDocsToContracts((int)$elementId, (int)$el['json']['dealId'], $userId);
+			$copied = self::copyDocsToContracts((int)$elementId, (int)$el['json']['dealId'], (int)($el['json']['restruct']['asDealId'] ?? 0), $userId);
 			self::comment($dealIds, 'რესტრუქტურიზაციის გრაფიკი #' . $elementId . ' დადასტურდა.'
 				. "\nდაადასტურა: " . $by
 				. ($comment !== '' ? "\nკომენტარი: " . $comment : '')
 				. "\nგრაფიკი შეიცვალა: " . $summary
-				. ($copied > 0 ? "\nხელმოწერილი დოკუმენტი დაემატა გაყიდული დილის „ხელშეკრულებებში“ (" . $copied . ' ფაილი).' : '')
+				. ($copied > 0 ? "\nხელმოწერილი დოკუმენტი დაემატა „ხელშეკრულებებში“ (" . $copied . ' ფაილი).' : '')
 				. "\n" . self::graphLinkBb($elementId), $userId ?: 1);
 			self::log("restructuring $elementId approved by $userId: $summary");
 		}
@@ -1997,14 +2005,14 @@ class Restructuring
 	 * Lists ველების შემადგენლობას ფორმის საერთო განლაგებიდან (form_element_<ID>) კითხულობს და b_lists_field-ის
 	 * ჩანაწერს, რომელიც იქ არ არის, შლის - ამიტომ ჯერ განლაგებაში ემატება, მერე ჩანაწერი და პარამეტრები.
 	 */
-	private static function registerListField($propId, $name, $sort)
+	private static function registerListField($propId, $name, $sort, $iblockId = self::CALC_IBLOCK)
 	{
 		if ($propId <= 0 || !Loader::includeModule('lists') || !class_exists('\CListPropertyField'))
 		{
 			return;
 		}
 		$fieldId = 'PROPERTY_' . $propId;
-		$formId = 'form_element_' . self::CALC_IBLOCK;
+		$formId = 'form_element_' . (int)$iblockId;
 		$layout = \CUserOptions::GetOption('form', $formId, false, 0);
 		if (is_array($layout) && !empty($layout['tabs']) && strpos($layout['tabs'], $fieldId . '--#--') === false)
 		{
@@ -2013,7 +2021,7 @@ class Restructuring
 			$layout['tabs'] = implode('--;--', $tabs);
 			\CUserOptions::SetOption('form', $formId, $layout, true);
 		}
-		$field = new \CListPropertyField(self::CALC_IBLOCK, $fieldId, $name, $sort);
+		$field = new \CListPropertyField((int)$iblockId, $fieldId, $name, $sort);
 		$field->SetSettings([
 			'SHOW_ADD_FORM' => 'N',
 			'SHOW_EDIT_FORM' => 'Y',
@@ -2026,36 +2034,48 @@ class Restructuring
 	/** სია 21-ის ველი F21_AS_DEAL („After Sales დილი", CRM-ის ბმა დილზე, უპრეფიქსო ID - როგორც DEAL); აბრუნებს ID-ს */
 	public static function ensureAsDealField()
 	{
+		return self::ensureDealLinkField(self::CALC_IBLOCK, self::F21_AS_DEAL, 'After Sales დილი', 305, 250);
+	}
+
+	/** სია 18-ის („ხელშეკრულებები") ველი F18_AS_DEAL („After Sales დილი"); აბრუნებს ID-ს */
+	public static function ensureContractsAsDealField()
+	{
+		return self::ensureDealLinkField(self::CONTRACTS_IBLOCK, self::F18_AS_DEAL, 'After Sales დილი', 500, 50);
+	}
+
+	/** სიაში CRM-ის ბმის ველი დილზე (ECrm, უპრეფიქსო ID), თუ არ არის, + Lists-ის ველებში; აბრუნებს ID-ს (0 - ვერ შეიქმნა) */
+	private static function ensureDealLinkField($iblockId, $code, $name, $propSort, $listSort)
+	{
 		if (!Loader::includeModule('iblock'))
 		{
 			return 0;
 		}
-		$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => self::F21_AS_DEAL])->Fetch();
+		$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => $iblockId, 'CODE' => $code])->Fetch();
 		if ($exists)
 		{
-			self::registerListField((int)$exists['ID'], 'After Sales დილი', 250);
+			self::registerListField((int)$exists['ID'], $name, $listSort, $iblockId);
 
 			return (int)$exists['ID'];
 		}
 		$prop = new \CIBlockProperty();
 		$id = (int)$prop->Add([
-			'IBLOCK_ID' => self::CALC_IBLOCK,
-			'NAME' => 'After Sales დილი',
-			'CODE' => self::F21_AS_DEAL,
+			'IBLOCK_ID' => $iblockId,
+			'NAME' => $name,
+			'CODE' => $code,
 			'PROPERTY_TYPE' => 'S',
 			'USER_TYPE' => 'ECrm',
 			'USER_TYPE_SETTINGS' => ['DEAL' => 'Y', 'VISIBLE' => 'Y', 'LEAD' => 'N', 'CONTACT' => 'N', 'COMPANY' => 'N'],
 			'MULTIPLE' => 'N',
 			'ACTIVE' => 'Y',
-			'SORT' => 305,
+			'SORT' => $propSort,
 		]);
 		if (!$id)
 		{
-			self::log('ensureAsDealField failed: ' . $prop->LAST_ERROR);
+			self::log("ensureDealLinkField $iblockId/$code failed: " . $prop->LAST_ERROR);
 		}
 		else
 		{
-			self::registerListField($id, 'After Sales დილი', 250);
+			self::registerListField($id, $name, $listSort, $iblockId);
 		}
 
 		return $id;
