@@ -2997,3 +2997,54 @@ if (!$canChangeStageFromGrid):
     observer.observe(document.body, { childList: true, subtree: true });
 })();
 </script>
+
+<?php
+// "additional" section (უძრავი ქონების შესახებ ინფორმაცია) - whole block frozen for everyone except user 3.
+// Only on existing deals of the pipelines listed below (2 = deal_details_c_2).
+$additionalEditorUsers = [3];
+$additionalFrozenCategories = [2];
+$additionalDealCategory = ($isDealEntity && $dealId > 0) ? (int)\CCrmDeal::GetCategoryID($dealId) : -1;
+if (
+	in_array($additionalDealCategory, $additionalFrozenCategories, true)
+	&& !in_array((int)$userID, $additionalEditorUsers, true)
+):
+?>
+<style>
+/* CSS survives editor re-renders; !important beats the inline styles set by the scripts above */
+[data-cid="additional"],
+[data-cid="additional"] * {
+    pointer-events: none !important;
+    user-select: none !important;
+}
+
+[data-cid="additional"] {
+    opacity: 0.7;
+}
+
+[data-cid="additional"] .ui-entity-editor-header-actions,
+[data-cid="additional"] .ui-entity-editor-header-edit-lnk,
+[data-cid="additional"] .ui-entity-editor-field-edit,
+[data-cid="additional"] .ui-entity-editor-field-edit-button,
+[data-cid="additional"] .ui-entity-editor-block-context-menu {
+    display: none !important;
+}
+</style>
+<script>
+(function() {
+    if (window.__dmgAdditionalBlockLockBound) {
+        return;
+    }
+    window.__dmgAdditionalBlockLockBound = true;
+
+    // inert also blocks keyboard access (Tab / Enter); re-applied because the editor re-renders sections
+    function freezeAdditionalBlock() {
+        document.querySelectorAll('[data-cid="additional"]:not([inert])').forEach(function(section) {
+            section.setAttribute('inert', '');
+        });
+    }
+
+    freezeAdditionalBlock();
+    setInterval(freezeAdditionalBlock, 300);
+})();
+</script>
+<?php endif; ?>

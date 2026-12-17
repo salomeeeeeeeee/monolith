@@ -759,17 +759,28 @@ if ($showReviveLeadBtn2) {
         }
     };
 
+    // ხელშეკრულების გაუქმება — /custom/contractcancel/ (ContractCancel, local/php_interface/contract_cancel.php)
     window.openCancelContractPopup = function() {
+        var url = '/custom/contractcancel/index.php?dealid=' + dealId2;
+        try { localStorage.removeItem('contractCancel:done'); } catch (e) {}
         if (typeof BX !== 'undefined' && BX.SidePanel) {
-            BX.SidePanel.Instance.open(
-                location.origin + '/rest/local/api/projects/cancelContract.php?deal_id=' + dealId2,
-                {
-                    width: 800,
-                    cacheable: false,
-                    allowChangeHistory: false,
-                    title: 'ხელშეკრულების გაუქმება'
+            BX.SidePanel.Instance.open(url, {
+                width: 1080,
+                cacheable: false,
+                allowChangeHistory: false,
+                events: {
+                    // მოთხოვნა გაიგზავნა -> დილის ბარათი განახლდეს
+                    onCloseComplete: function () {
+                        var sent = null;
+                        try { sent = localStorage.getItem('contractCancel:done'); localStorage.removeItem('contractCancel:done'); } catch (e) {}
+                        if (sent) {
+                            window.location.reload();
+                        }
+                    }
                 }
-            );
+            });
+        } else {
+            window.open(url, '_blank');
         }
     };
 

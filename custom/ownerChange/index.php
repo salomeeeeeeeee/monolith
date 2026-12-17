@@ -48,16 +48,23 @@ else
 $owners = $ctx ? $ctx['owners'] : [];
 $propertyText = $ctx ? OwnerChange::propertyText($ctx['property']) : '';
 $templates = $error === '' ? OwnerChange::docTemplates($ctx) : [];
-$state = $error === '' ? OwnerChange::sessionState($dealId) : ['data' => [], 'docs' => []];
+// პროცესის მდგომარეობა ინახება სიის ჩანაწერში (არა სესიაში) - პოპაპის ხელახლა გახსნისას ვაგრძელებთ იქიდან, სადაც გავჩერდით
+$state = $error === '' ? OwnerChange::clientState($dealId) : ['stage' => '', 'data' => [], 'docs' => [], 'signed' => null, 'sentAt' => ''];
+$stage = $state['stage'];
 $savedName = $ctx ? $ctx['savedName'] : '';
-// ეტაპი 1-ში ამ სესიაში უკვე შენახულია -> ვიწყებთ მე-2-დან
-$startStep = !empty($state['data']) ? 2 : 1;
+// '' -> ეტაპი 1, client -> ეტაპი 2, document / sent -> ეტაპი 3
+$startStep = $stage === '' ? 1 : ($stage === 'client' ? 2 : 3);
+$dlUrl = function ($fid) use ($dealId) {
+	return '/custom/ownerchange/docgen.php?action=download&dealId=' . $dealId . '&fileId=' . (int)$fid . '&sessid=' . bitrix_sessid();
+};
 $docsJs = [];
-foreach ((array)($state['docs'] ?? []) as $fid => $name)
+foreach ((array)$state['docs'] as $doc)
 {
-	$docsJs[] = ['fileId' => (int)$fid, 'name' => $name,
-		'downloadUrl' => '/custom/ownerchange/docgen.php?action=download&dealId=' . $dealId . '&fileId=' . (int)$fid . '&sessid=' . bitrix_sessid()];
+	$docsJs[] = ['fileId' => (int)$doc['fileId'], 'name' => (string)$doc['name'], 'downloadUrl' => $dlUrl($doc['fileId'])];
 }
+$signedJs = $state['signed'] ? ['name' => (string)$state['signed']['name'], 'downloadUrl' => $dlUrl($state['signed']['fileId']), 'at' => (string)($state['signed']['at'] ?? '')] : null;
+$maxMb = $moduleReady ? (int)round(OwnerChange::MAX_FILE_SIZE / 1048576) : 25;
+$signedExt = $moduleReady ? OwnerChange::SIGNED_EXTENSIONS : ['pdf'];
 $tplJs = array_map(function ($t) {
 	return ['id' => $t['ID'], 'name' => $t['display_name'], 'langs' => array_values($t['filter_langs'])];
 }, $templates);
@@ -339,6 +346,25 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 .bp-box li { margin-bottom: 4px; }
 .bp-box code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; padding: 1px 6px; border-radius: 5px; background: #e8eef3; color: var(--navy); }
 .actions.sticky-bar .spacer { flex: 1; }
+/* ეტაპი 3: ხელმოწერილი დოკუმენტი */
+.alert.signed-warn { display: flex; gap: 12px; align-items: flex-start; background: #fff1f0; color: #a61b1b; border: 2px solid #f3a3a3; font-weight: 500; }
+.alert.signed-warn svg { flex: none; margin-top: 1px; }
+.alert.signed-warn b { font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
+.stepper .st.locked { cursor: not-allowed; }
+.stepper .st.locked .n { border-color: var(--line-strong); color: var(--faint); background: #f4f7fa; font-size: 0; }
+.stepper .st.locked .n::after { content: "🔒"; font-size: 11px; }
+.confirm-row { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: #fff; font-weight: 600; cursor: pointer; }
+.confirm-row input { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.confirm-row.on { border-color: var(--accent); background: var(--accent-bg); }
+.ref-docs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.ref-docs a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: #f7f9fb; font-size: 13px; font-weight: 500; }
+.wait-card { text-align: center; padding: 30px 22px; }
+.wait-card .w-ic { width: 66px; height: 66px; border-radius: 50%; margin: 0 auto 14px; display: flex; align-items: center; justify-content: center; background: #fff4e0; color: var(--orange); box-shadow: 0 0 0 10px rgba(163, 90, 0, .07); }
+.wait-card .sub { display: block; text-align: center; }
+.wait-card h2 { justify-content: center; font-size: 19px; border: 0; padding: 0; margin-bottom: 8px; }
+.wait-card .lines { text-align: left; max-width: 560px; margin: 14px auto 10px; padding: 14px 18px; border-radius: 12px; background: #f7f9fb; border: 1px solid var(--line); }
+.lock-note { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--muted); font-size: 12px; }
+
 @media (max-width: 640px) {
 	.stepper .st .t small { display: none; }
 	.stepper .st { padding: 8px; gap: 6px; }
@@ -368,17 +394,11 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 		<div class="stepper" id="stepper">
 			<div class="st" data-step="1"><span class="n">1</span><span class="t">ახალი კლიენტი<small>არჩევა და შენახვა</small></span></div>
 			<div class="st" data-step="2"><span class="n">2</span><span class="t">დოკუმენტი<small>გენერაცია და ჩამოტვირთვა</small></span></div>
-			<div class="st" data-step="3"><span class="n">3</span><span class="t">ბიზნეს-პროცესი<small>#<?= (int)OwnerChange::BP_TEMPLATE_ID ?> გაშვება</small></span></div>
+			<div class="st" data-step="3"><span class="n">3</span><span class="t">ხელმოწერილი დოკუმენტი<small>ატვირთვა და გაგზავნა</small></span></div>
 		</div>
 
 		<!-- ============ ეტაპი 1 ============ -->
 		<div class="step" id="step1">
-			<?php if ($savedName !== ''): ?>
-			<div class="saved-banner">
-				<div class="main"><div class="hint">დილზე უკვე შენახულია ახალი კლიენტი</div><b><?= $h($savedName) ?></b></div>
-				<button type="button" class="btn ghost small" id="skipToDoc">დოკუმენტზე გადასვლა &rarr;</button>
-			</div>
-			<?php endif; ?>
 
 			<div class="card">
 				<h2><?= $h(count($owners) > 1 ? $L['currentPlural'] : $L['current']) ?><span class="note">კონტაქტები დილზე არ იცვლება</span></h2>
@@ -439,7 +459,7 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 				<div class="summary">
 					<div class="avatar new" id="sumAv"></div>
 					<div class="main"><div class="hint"><?= $h($L['new']) ?></div><div class="nm" id="sumName"></div><div class="hint" id="sumMeta"></div></div>
-					<button type="button" class="btn ghost small" data-go="1">შეცვლა</button>
+					<button type="button" class="btn ghost small" id="changeClientBtn" data-go="1">შეცვლა</button>
 				</div>
 			</div>
 			<div class="card">
@@ -467,24 +487,59 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 						გენერაცია და ჩამოტვირთვა
 					</button>
 					<div class="docs" id="docs"></div>
-					<div class="hint" id="docsHint" style="margin-top:10px">მონიშნული დოკუმენტი გადაეცემა ბიზნეს-პროცესს მე-3 ეტაპზე.</div>
+					<div class="hint" id="docsHint" style="margin-top:10px">ჩამოტვირთეთ დოკუმენტი, მოაწერინეთ ხელი და მე-3 ეტაპზე ატვირთეთ <b>ხელმოწერილი</b> ვერსია.
+						დოკუმენტის გენერაციის შემდეგ ახალი კლიენტის შეცვლა აღარ შეიძლება, სანამ პროცესი არ დასრულდება. პოპაპი შეგიძლიათ დახუროთ - ხელახლა გახსნისას გაგრძელდება მე-3 ეტაპიდან.</div>
 				<?php endif; ?>
 			</div>
 		</div>
 
 		<!-- ============ ეტაპი 3 ============ -->
 		<div class="step hidden" id="step3">
-			<div class="card">
-				<h2>ბიზნეს-პროცესის გაშვება</h2>
-				<div class="bp-box">
-					<div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 4 4v5.5"/><path d="m15.5 13 2.5 2.5 2.5-2.5"/></svg></div>
-					<div>
-						<b>ბიზნეს-პროცესი #<?= (int)OwnerChange::BP_TEMPLATE_ID ?></b> გაეშვება After Sales დილზე #<?= (int)$dealId ?>.
-						<ul>
-							<li>ახალი კლიენტი: <b id="bpName"></b></li>
-							<li>დოკუმენტი: <b id="bpDoc"></b> &rarr; პარამეტრი <code><?= $h(OwnerChange::BP_DOC_PARAM) ?></code></li>
-						</ul>
+			<div id="uploadPane">
+				<div class="card">
+					<h2>ხელმოწერილი დოკუმენტის ატვირთვა</h2>
+					<div class="alert signed-warn">
+						<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>
+						<div><b>ატვირთეთ მხოლოდ ხელმოწერილი დოკუმენტი!</b><br>
+							<!-- ატვირთული ფაილი გადაეცემა ბიზნეს-პროცესს #<?= (int)OwnerChange::BP_TEMPLATE_ID ?> და დასადასტურებლად სწორედ ის გამოიყენება. ხელმოუწერელი ან სხვა დოკუმენტი არ ატვირთოთ.</div> -->
 					</div>
+					<div class="hint" style="margin-bottom:6px">დაგენერირებული დოკუმენტი (ხელმოსაწერად):</div>
+					<div class="ref-docs" id="refDocs"></div>
+					<div class="drop" id="signedDrop">
+						<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+						<span>ჩააგდეთ <b>ხელმოწერილი</b> დოკუმენტი აქ ან <b>აირჩიეთ</b></span>
+						<div class="hint" style="margin-top:4px"><?= $h(mb_strtoupper(implode(', ', $signedExt))) ?>, მაქს. <?= (int)$maxMb ?> MB</div>
+					</div>
+					<input type="file" id="signedFile" class="hidden" accept="<?= $h(implode(',', array_map(function ($e) { return '.' . $e; }, $signedExt))) ?>">
+					<div class="flist" id="signedChosen"></div>
+					<label class="confirm-row" id="confirmRow"><input type="checkbox" id="confirmSigned"> ვადასტურებ, რომ ატვირთული დოკუმენტი ხელმოწერილია</label>
+				</div>
+				<div class="card">
+					<div class="bp-box">
+						<div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 4 4v5.5"/><path d="m15.5 13 2.5 2.5 2.5-2.5"/></svg></div>
+						<div>
+							<b>ბიზნეს-პროცესი #<?= (int)OwnerChange::BP_TEMPLATE_ID ?></b> გაეშვება After Sales დილზე #<?= (int)$dealId ?>.
+							<ul>
+								<li>ახალი კლიენტი: <b id="bpName"></b></li>
+								<li>ხელმოწერილი დოკუმენტი: <b id="bpDoc"></li>
+							</ul>
+						</div>
+					</div>
+					<div class="lock-note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+						ახალი კლიენტის (ეტაპი 1) შეცვლა შეუძლებელია, სანამ პროცესი არ დასრულდება (დადასტურება ან უარყოფა).</div>
+				</div>
+			</div>
+			<div id="waitPane" class="hidden">
+				<div class="card wait-card">
+					<div class="w-ic"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+					<h2>მოთხოვნა გაგზავნილია</h2>
+					<div class="sub">ელოდება დადასტურებას</div>
+					<div class="lines"><ul class="mlist">
+						<li>ახალი კლიენტი: <b id="waitName"></b></li>
+						<li>ხელმოწერილი დოკუმენტი: <span id="waitDoc"></span></li>
+						<li>გაგზავნილია: <span id="waitAt"></span></li>
+					</ul></div>
+					<div class="hint">ახალი კლიენტის ცვლილება შესაძლებელი იქნება მხოლოდ პროცესის დასრულების (დადასტურება / უარყოფა) შემდეგ.</div>
 				</div>
 			</div>
 		</div>
@@ -515,6 +570,11 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 	var START_STEP = <?= (int)$startStep ?>;
 	var SAVED_NAME = <?= json_encode($savedName, JSON_UNESCAPED_UNICODE) ?>;
 	var SAVED_DATA = <?= json_encode((object)($state['data'] ?? []), JSON_UNESCAPED_UNICODE) ?>;
+	var STAGE = <?= json_encode($stage) ?>;
+	var SIGNED = <?= json_encode($signedJs, JSON_UNESCAPED_UNICODE) ?>;
+	var SENT_AT = <?= json_encode((string)($state['sentAt'] ?? '')) ?>;
+	var MAX_SIZE = <?= $moduleReady ? (int)OwnerChange::MAX_FILE_SIZE : 26214400 ?>;
+	var SIGNED_EXT = <?= json_encode(array_values($signedExt)) ?>;
 
 	var $ = function (id) { return document.getElementById(id); };
 	function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -837,8 +897,11 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 	var step = 1;
 	var client = SAVED_DATA && SAVED_DATA.fullName ? SAVED_DATA : null;
 	var docs = DOCS.slice();
-	var chosenDoc = docs.length ? docs[docs.length - 1].fileId : 0;
+	var signedFile = null;
 	var busy = false;
+	// დოკუმენტის გენერაციის შემდეგ ეტაპი 1 იბლოკება; გაგზავნის შემდეგ - ყველაფერი (სანამ BP არ დასრულდება)
+	function lockedClient() { return STAGE === 'document' || STAGE === 'sent'; }
+	function lockedAll() { return STAGE === 'sent'; }
 
 	function showMsg(type, html) {
 		$('formMsg').innerHTML = html ? '<div class="alert ' + type + '">' + html + '</div>' : '';
@@ -851,25 +914,37 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 	};
 	function updateNext() {
 		var btn = $('nextBtn');
+		btn.classList.toggle('hidden', lockedAll());
 		btn.innerHTML = NEXT_TEXT[step];
-		btn.disabled = busy || (step === 2 && !chosenDoc);
+		btn.disabled = busy
+			|| (step === 2 && !docs.length)
+			|| (step === 3 && (!signedFile || !$('confirmSigned').checked));
 	}
 	function goStep(n) {
+		if (lockedAll()) n = 3;
+		if (n === 1 && lockedClient()) n = 2;
 		if (n >= 2 && !client) n = 1;
-		if (n === 3 && !chosenDoc) n = 2;
+		if (n === 3 && !docs.length && !lockedAll()) n = 2;
 		step = n;
 		[1, 2, 3].forEach(function (i) { $('step' + i).classList.toggle('hidden', i !== n); });
 		Array.prototype.forEach.call(document.querySelectorAll('#stepper .st'), function (el) {
 			var i = parseInt(el.getAttribute('data-step'), 10);
+			var locked = (i === 1 && lockedClient()) || (lockedAll() && i < 3);
 			el.classList.toggle('on', i === n);
-			el.classList.toggle('done', i < n);
+			el.classList.toggle('done', i < n && !locked);
+			el.classList.toggle('locked', i < n && locked);
 		});
-		$('backBtn').classList.toggle('hidden', n === 1);
+		$('backBtn').classList.toggle('hidden', n === 1 || lockedAll() || (n === 2 && lockedClient()));
+		var ch = $('changeClientBtn');
+		if (ch) ch.classList.toggle('hidden', lockedClient());
 		if (n === 2) renderSummary();
 		if (n === 3) {
+			$('uploadPane').classList.toggle('hidden', lockedAll());
+			$('waitPane').classList.toggle('hidden', !lockedAll());
 			$('bpName').textContent = client ? client.fullName : '';
-			var d = docs.filter(function (x) { return x.fileId === chosenDoc; })[0];
-			$('bpDoc').textContent = d ? d.name : '';
+			$('bpDoc').textContent = signedFile ? signedFile.name : '-';
+			renderRefDocs();
+			if (lockedAll()) renderWait();
 		}
 		updateNext();
 		showMsg('', '');
@@ -884,11 +959,6 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 		if (g) goStep(parseInt(g.getAttribute('data-go'), 10));
 	});
 	$('backBtn').addEventListener('click', function () { goStep(step - 1); });
-	var skip = $('skipToDoc');
-	if (skip) skip.addEventListener('click', function () {
-		if (!client) client = { fullName: SAVED_NAME };
-		goStep(2);
-	});
 	$('nextBtn').addEventListener('click', function () {
 		if (busy) return;
 		if (step === 1) saveClient();
@@ -965,7 +1035,7 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 				}
 				var e = effective(v);
 				client = Object.assign({}, e, { fullName: res.fullName, id: res.contactId, created: res.created });
-				docs = []; chosenDoc = 0; renderDocs();
+				docs = []; signedFile = null; STAGE = 'client'; renderDocs();
 				try { localStorage.setItem('ownerChange:done', String(Date.now())); } catch (x) {}
 				goStep(2);
 				showMsg('ok', 'ახალი კლიენტი შენახულია დილის ველებში' + (res.created ? ' (შეიქმნა ახალი კონტაქტი #' + res.contactId + ')' : '') + '.');
@@ -985,18 +1055,9 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 		var box = $('docs');
 		if (!box) return;
 		box.innerHTML = docs.map(function (d) {
-			var on = d.fileId === chosenDoc;
-			return '<label class="doc' + (on ? ' on' : '') + '"><input type="radio" name="doc" value="' + d.fileId + '"' + (on ? ' checked' : '') + '>'
-				+ '<span class="fn">' + esc(d.name) + '</span><a href="' + esc(d.downloadUrl) + '">ჩამოტვირთვა</a></label>';
+			return '<div class="doc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;color:var(--accent)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>'
+				+ '<span class="fn">' + esc(d.name) + '</span><a href="' + esc(d.downloadUrl) + '">ჩამოტვირთვა</a></div>';
 		}).join('');
-	}
-	if ($('docs')) {
-		$('docs').addEventListener('change', function (e) {
-			if (e.target.name !== 'doc') return;
-			chosenDoc = parseInt(e.target.value, 10);
-			renderDocs();
-			updateNext();
-		});
 	}
 	function download(url) {
 		var a = document.createElement('a');
@@ -1023,32 +1084,72 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 				genBtn.innerHTML = label;
 				if (!res || !res.ok) { showMsg('err', esc(res && res.error ? res.error : 'შეცდომა')); return; }
 				docs.push({ fileId: res.fileId, name: res.name, downloadUrl: res.downloadUrl });
-				chosenDoc = res.fileId;
+				STAGE = 'document';
 				renderDocs();
-				updateNext();
+				goStep(2);
 				download(res.downloadUrl);
+				showMsg('ok', 'დოკუმენტი ჩამოიტვირთა. მოაწერინეთ ხელი და გადადით მე-3 ეტაპზე ხელმოწერილის ასატვირთად (შეგიძლიათ პოპაპი დახუროთ და მოგვიანებით დაბრუნდეთ).');
 			})
 			.catch(function () { genBtn.disabled = false; genBtn.innerHTML = label; showMsg('err', 'კავშირის შეცდომა - სცადეთ თავიდან.'); });
 	});
 
-	// ---------------------------------------------------------------- ეტაპი 3: ბიზნეს-პროცესი
+	// ---------------------------------------------------------------- ეტაპი 3: ხელმოწერილი დოკუმენტი + ბიზნეს-პროცესი
+	function renderRefDocs() {
+		$('refDocs').innerHTML = docs.length ? docs.map(function (d) {
+			return '<a href="' + esc(d.downloadUrl) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>' + esc(d.name) + '</a>';
+		}).join('') : '<span class="hint">-</span>';
+	}
+	function renderWait() {
+		$('waitName').textContent = client ? client.fullName : SAVED_NAME;
+		$('waitDoc').innerHTML = SIGNED ? '<a href="' + esc(SIGNED.downloadUrl) + '">' + esc(SIGNED.name) + '</a>' : '-';
+		$('waitAt').textContent = SENT_AT || (SIGNED ? SIGNED.at : '');
+	}
+	function renderSigned() {
+		var box = $('signedChosen');
+		box.innerHTML = signedFile ? '<div class="fitem"><span class="fn">' + esc(signedFile.name) + '</span><span class="fs">'
+			+ Math.max(1, Math.round(signedFile.size / 1024)) + ' KB</span><button type="button" id="signedRemove" title="წაშლა">&times;</button></div>' : '';
+		$('bpDoc').textContent = signedFile ? signedFile.name : '-';
+		var rm = $('signedRemove');
+		if (rm) rm.addEventListener('click', function () { signedFile = null; renderSigned(); });
+		updateNext();
+	}
+	function setSigned(f) {
+		if (!f) return;
+		var ext = (f.name.split('.').pop() || '').toLowerCase();
+		if (SIGNED_EXT.indexOf(ext) === -1) { showMsg('err', 'დაშვებულია მხოლოდ: ' + esc(SIGNED_EXT.join(', ')) + '.'); return; }
+		if (f.size > MAX_SIZE) { showMsg('err', 'ფაილი „' + esc(f.name) + '" ძალიან დიდია.'); return; }
+		showMsg('', '');
+		signedFile = f;
+		renderSigned();
+	}
+	var sDrop = $('signedDrop'), sInput = $('signedFile');
+	sDrop.addEventListener('click', function () { sInput.click(); });
+	sInput.addEventListener('change', function () { setSigned(sInput.files[0]); sInput.value = ''; });
+	['dragenter', 'dragover'].forEach(function (ev) { sDrop.addEventListener(ev, function (e) { e.preventDefault(); sDrop.classList.add('over'); }); });
+	['dragleave', 'drop'].forEach(function (ev) { sDrop.addEventListener(ev, function (e) { e.preventDefault(); sDrop.classList.remove('over'); }); });
+	sDrop.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) setSigned(e.dataTransfer.files[0]); });
+	$('confirmSigned').addEventListener('change', function () { $('confirmRow').classList.toggle('on', this.checked); updateNext(); });
+
 	function startBp() {
 		showMsg('', '');
+		if (!signedFile) { showMsg('err', 'ატვირთეთ ხელმოწერილი დოკუმენტი.'); return; }
+		if (!$('confirmSigned').checked) { showMsg('err', 'დაადასტურეთ, რომ დოკუმენტი ხელმოწერილია.'); return; }
 		var fd = new FormData();
 		fd.append('action', 'start_bp');
-		fd.append('fileId', chosenDoc);
+		fd.append('confirmSigned', 'Y');
+		fd.append('signed', signedFile, signedFile.name);
 		setBusy(true, 'იგზავნება...');
 		post('/custom/ownerchange/api.php', fd)
 			.then(function (res) {
 				setBusy(false);
 				if (!res || !res.ok) { showMsg('err', esc(res && res.error ? res.error : 'შეცდომა')); return; }
 				try { localStorage.setItem('ownerChange:done', String(Date.now())); } catch (x) {}
+				STAGE = 'sent';
 				done(res);
 			})
 			.catch(function () { setBusy(false); showMsg('err', 'კავშირის შეცდომა - სცადეთ თავიდან.'); });
 	}
 	function done(res) {
-		var d = docs.filter(function (x) { return x.fileId === chosenDoc; })[0];
 		$('wizard').classList.add('hidden');
 		var area = $('doneArea');
 		area.innerHTML = '<div class="card done">'
@@ -1056,9 +1157,10 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 			+ '<h2>მოთხოვნა გაიგზავნა</h2>'
 			+ '<div class="lines"><ul class="mlist">'
 			+ '<li>ახალი კლიენტი: <b>' + esc(client ? client.fullName : '') + '</b></li>'
-			+ '<li>დოკუმენტი: <b>' + esc(d ? d.name : '') + '</b></li>'
+			+ '<li>ხელმოწერილი დოკუმენტი: <b>' + esc(res.fileName || (signedFile ? signedFile.name : '')) + '</b></li>'
 			+ '<li>ბიზნეს-პროცესი #' + <?= $moduleReady ? (int)OwnerChange::BP_TEMPLATE_ID : 0 ?> + (res.workflowId ? ' <span class="hint">(' + esc(res.workflowId) + ')</span>' : '') + '</li>'
 			+ '</ul></div>'
+			+ '<div class="hint" style="margin-bottom:14px">ახალი კლიენტის ცვლილება ხელახლა შესაძლებელი იქნება ბიზნეს-პროცესის დასრულების შემდეგ.</div>'
 			+ '<div class="actions"><button type="button" class="btn primary" id="doneClose">დახურვა</button></div></div>';
 		area.classList.remove('hidden');
 		$('doneClose').addEventListener('click', closeSlider);
