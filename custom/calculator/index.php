@@ -394,7 +394,7 @@ foreach ($conditionElements as $element) {
         /* I ეტაპი გრაფიკის ქვემოთ; II ეტაპი (დოკუმენტი, ატვირთვა, გაგზავნა) - მხოლოდ შენახული კალკულაციისას */
         .restruct-save { margin: 16px 0; align-items: center; }
         .calc-hint { font-size: 12px; color: var(--muted); }
-        .btn-calc-save.saved, .btn-calc-save.saved:disabled { background: #ecfdf5; color: #047857; border-color: #059669; opacity: 1; cursor: default; }
+        .saved-badge { font-size: 12.5px; font-weight: 600; color: #047857; }
         .stage2-doc { margin-bottom: 16px; }
         .btn-doc {
             background: #fff; color: #047857; border: 1.5px solid #059669;
@@ -631,6 +631,7 @@ foreach ($conditionElements as $element) {
 <!-- რესტრუქტურიზაცია, ორი ეტაპი. I - კალკულაციის შენახვა (გრაფიკის ქვემოთ, დასტურის გარეშე) -->
 <div class="actions restruct-save">
     <button class="btn-calc-save hidden" id="saveCalcBTN" onclick="saveRestructCalc()">კალკულაციის შენახვა</button>
+    <span class="saved-badge hidden" id="savedBadge"></span>
     <span class="calc-hint hidden" id="calcHint">დასტური არ სჭირდება. შენახვის შემდეგ გამოჩნდება დოკუმენტი, ატვირთვა და გაგზავნა.</span>
 </div>
 
@@ -1271,9 +1272,11 @@ function updateStage2() {
     const sig = restructSig();
     const on = !btn.classList.contains('hidden') && !!savedCalc && sig !== '' && sig === savedCalc.sig;
     document.getElementById('stage2Panel').classList.toggle('hidden', !on);
-    btn.textContent = on ? 'კალკულაცია შენახულია (#' + savedCalc.id + ')' : 'კალკულაციის შენახვა';
-    btn.classList.toggle('saved', on);
-    btn.disabled = isSaving || on;
+    // შენახვა ყოველთვის შეიძლება (ახალი კალკულაცია ხდება ბოლო, დოკუმენტიც მისით გენერირდება); სტატუსი - ცალკე წარწერა
+    btn.disabled = isSaving;
+    const badge = document.getElementById('savedBadge');
+    badge.textContent = on ? '✓ ეკრანზე შენახული კალკულაციაა (#' + savedCalc.id + ')' : '';
+    badge.classList.toggle('hidden', !on);
     document.getElementById('calcHint').classList.toggle('hidden', on || btn.classList.contains('hidden'));
     updateSendState();
 }
@@ -1386,6 +1389,7 @@ async function saveRestructCalc() {
     if (!payload) return;
 
     const sig = restructSig();
+    const prevId = savedCalc ? savedCalc.id : (CONFIG.restruct.saved ? parseInt(CONFIG.restruct.saved.id) : 0);
     isSaving = true;
     document.getElementById('saveCalcBTN').disabled = true;
     showLoading('ინახება...');
@@ -1402,12 +1406,14 @@ async function saveRestructCalc() {
             saved = true;
             savedCalc = { id: parseInt(data.elementId), sig: sig };
             setSavedInfo(`კალკულაცია ${graphLink(data.elementId)} შეინახა. ქვემოთ ჩამოტვირთეთ ხელშეკრულების ცვლილების დოკუმენტი, `
-                + `ხელმოწერის შემდეგ ატვირთეთ დოკუმენტები და დააჭირეთ „დასადასტურებლად გაგზავნა"-ს.`, false);
+                + `ხელმოწერის შემდეგ ატვირთეთ დოკუმენტები და დააჭირეთ „დასადასტურებლად გაგზავნა"-ს.`
+                + (prevId ? ` წინა კალკულაციით (#${prevId}) ჩამოტვირთული დოკუმენტი აღარ გამოდგება.` : ''), false);
         }
         await Swal.fire({
             icon: data.status === 200 ? 'success' : 'warning',
             title: data.TEXT,
-            text: data.status === 200 ? 'ქვემოთ: დოკუმენტის ჩამოტვირთვა, ხელმოწერილი დოკუმენტების ატვირთვა და გაგზავნა.' : '',
+            text: data.status === 200 ? 'ქვემოთ: დოკუმენტის ჩამოტვირთვა, ხელმოწერილი დოკუმენტების ატვირთვა და გაგზავნა.'
+                + (prevId ? ' დოკუმენტი ამ კალკულაციით თავიდან ჩამოტვირთეთ.' : '') : '',
             confirmButtonColor: '#4f46e5'
         });
     } catch (e) {
