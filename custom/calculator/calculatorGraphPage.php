@@ -120,15 +120,12 @@ $APPLICATION->SetTitle('განვადების გრაფიკი #' 
 
 <?php if ($docLinks): ?>
 <div class="card">
-    <h2 style="font-size:14px;margin:0 0 12px;text-transform:uppercase;color:#64748b;">ხელმოწერილი დოკუმენტები</h2>
-    <div class="meta" style="margin-top:0;">
+    <h2 style="font-size:14px;margin:0 0 12px;text-transform:uppercase;color:#64748b;">დოკუმენტები</h2>
+    <ol style="margin:0;padding-left:20px;line-height:1.8;">
         <?php foreach ($docLinks as $doc): ?>
-        <div class="meta-item">
-            <label><?= htmlspecialchars($doc['name']) ?></label>
-            <span><a class="deal-link" href="<?= htmlspecialchars($doc['url']) ?>" target="_blank"><?= htmlspecialchars($doc['file']) ?></a></span>
-        </div>
+        <li><a class="deal-link" href="<?= htmlspecialchars($doc['url']) ?>" target="_blank"><?= htmlspecialchars($doc['file']) ?></a></li>
         <?php endforeach; ?>
-    </div>
+    </ol>
 </div>
 <?php endif; ?>
 

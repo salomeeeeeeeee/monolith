@@ -8,12 +8,14 @@
  *   გაყიდულ (WON, კატ. 0) დილზე (UF_CRM_1796377659 „Sales deal"): გრაფიკი (სია 22) და გადახდები (სია 23) იქაა.
  * - კალკულატორში: გადახდილი ნაწილი ჩაკეტილია, ფასი შეიძლება შეიცვალოს (გაზრდა / შემცირება), დარჩენილი
  *   (ახალი ფასი - გადახდილი) ნაწილდება ჩვეულებრივად (stageCalculateGraph.php).
- * - ორი ეტაპი (როგორც Homer-ში), ორივე rest/local/api/calculator/saveRestructuring.php-ით:
+ * - ორი ეტაპი (Homer-ის ლოგიკით), ორივე rest/local/api/calculator/saveRestructuring.php-ით:
  *   I. „კალკულაციის შენახვა" (Restructuring::saveCalculation): ჩანაწერი სია 21-ში DASTURI „შენახული კალკულაცია",
- *      დასტურის გარეშე. მისით გენერირდება ხელშეკრულების ცვლილების დოკუმენტი (crm/deal/docs-generation.php,
- *      ცვლადები Restructuring::docVariables). კალკულატორი მას ხელახლა გახსნისას ჩატვირთავს.
- *   II. „დასადასტურებლად გაგზავნა" (Restructuring::saveFromCalculator): ხელმოწერილი დოკუმენტები (DOC_FIELDS,
- *      სია 21-ის ფაილის ველები; სამი სავალდებულოა) + ჩანაწერი სია 21-ში, როგორც კალკულატორის ყველა გრაფიკი
+ *      დასტურის გარეშე. მისით გენერირდება ხელშეკრულების ცვლილების დოკუმენტი (კალკულატორის ღილაკი „დოკუმენტის
+ *      ჩამოტვირთვა" -> crm/deal/docs-generation.php?restruct=Y, მხოლოდ RESTRUCT$... შაბლონები; ცვლადები
+ *      Restructuring::docVariables). კალკულატორი მას ხელახლა გახსნისას ჩატვირთავს.
+ *   II. „დასადასტურებლად გაგზავნა" (Restructuring::saveFromCalculator) - მხოლოდ ბოლო შენახული კალკულაცია (savedId),
+ *      ზუსტად იგივე ფასი და გადახდები, რითაც დოკუმენტი დაგენერირდა: ხელმოწერილი დოკუმენტები (ველი „დოკუმენტები",
+ *      DOC_FIELD, მრავლობითი; ერთი ფაილი მაინც) + ჩანაწერი სია 21-ში, როგორც კალკულატორის ყველა გრაფიკი
  *      (planType „არასტანდარტული", SELECTID_GRAPH „რესტრუქტურიზაცია", ველი RESTRUCT „კი",
  *      DASTURI „დასადასტურებელი"), და ეშვება
  *   BP (option crm/restructuring_bp_template, bitrix/bp/restructuring-template.php): ნუკი (9) ან ადმინი (1, 3),
@@ -59,15 +61,13 @@ class Restructuring
 	/** I ეტაპი: შენახული კალკულაცია (დასტურის გარეშე, ხელშეკრულების ცვლილების დოკუმენტისთვის) */
 	const ST_CALC = 'შენახული კალკულაცია';
 
-	/** II ეტაპი: ხელმოწერილი დოკუმენტები - სია 21-ის ფაილის ველები (ensureDocFields ქმნის); required - გაგზავნისთვის აუცილებელია */
-	const DOC_FIELDS = [
-		'RESTRUCT_DOC_GRAPH' => ['name' => 'გრაფიკის ცვლილების დოკუმენტი', 'required' => true],
-		'RESTRUCT_DOC_ANNEX' => ['name' => 'დანართი 1', 'required' => true],
-		'RESTRUCT_DOC_COMMITTEE' => ['name' => 'კომიტეტის გადაწყვეტილება', 'required' => true],
-		'RESTRUCT_DOC_PRICE' => ['name' => 'ღირებულების ცვლილების დოკუმენტი', 'required' => false],
-	];
+	/** II ეტაპი: ხელმოწერილი დოკუმენტები - სია 21-ის ერთი მრავლობითი ფაილის ველი (ensureDocField ქმნის);
+	 *  გაგზავნისთვის ერთი ფაილი მაინც აუცილებელია */
+	const DOC_FIELD = 'RESTRUCT_DOCS';
+	const DOC_FIELD_NAME = 'დოკუმენტები';
 	const DOC_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
 	const DOC_MAX_SIZE = 20971520;
+	const DOC_MAX_FILES = 20;
 	/** კალკულატორის ველები, რომლებიც შენახულ კალკულაციაში ინახება (ხელახლა ჩასატვირთად) */
 	const FORM_FIELDS = ['price', 'discountNum', 'discountPerSqm', 'discountPercent', 'period', 'advancePayDate', 'advancePayment',
 		'advancePaymentPercent', 'startDate', 'endDate', 'lastPayment', 'lastPaymentPercent', 'monthAmount', 'lastPayDate'];
@@ -558,12 +558,32 @@ class Restructuring
 			'ctx' => $ctx,
 			'state' => $state,
 			'newRows' => $newRows,
+			'price' => $price,
 			'change' => $change,
 			'target' => $target,
 			'dealPriceBefore' => $dealPriceBefore,
 			'comment' => $comment,
 			'props' => $props,
 		];
+	}
+
+	/** II ეტაპი: გაგზავნილი გრაფიკი = შენახული კალკულაცია (ფასი და ახალი გადახდები; კომენტარი შეიძლება განსხვავდებოდეს) */
+	private static function sameAsSaved(array $saved, $price, array $newRows)
+	{
+		if (abs($saved['price'] - $price) > 0.009 || count($saved['rows']) !== count($newRows))
+		{
+			return false;
+		}
+		foreach (array_values($newRows) as $i => $r)
+		{
+			$s = $saved['rows'][$i];
+			if ($s['date'] !== (string)$r['d'] || abs($s['amount'] - round((float)$r['a'], 2)) > 0.009 || $s['type'] !== (string)$r['t'])
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/** სია 21-ში ჩანაწერის დამატება (+ გრაფიკის გვერდის ბმული); აბრუნებს ID-ს ან 0-ს ($error) */
@@ -634,70 +654,80 @@ class Restructuring
 	}
 
 	/**
-	 * II ეტაპის დოკუმენტები ($_FILES-დან, ველების კოდებით): სავალდებულოები უნდა იყოს, ფორმატი და ზომა შემოწმდება.
-	 * @return array|null [კოდი => ფაილის მასივი (CIBlockElement-ისთვის)], null შეცდომაზე ($error)
+	 * II ეტაპის დოკუმენტები ($_FILES[DOC_FIELD], მრავლობითი): ერთი ფაილი მაინც; ფორმატი, ზომა და რაოდენობა შემოწმდება.
+	 * @return array|null [DOC_FIELD => ['n0' => ['VALUE' => ფაილის მასივი], ...]] (CIBlockElement-ისთვის), null შეცდომაზე ($error)
 	 */
 	private static function collectDocs(array $files, &$error)
 	{
-		$out = [];
-		$missing = [];
-		foreach (self::DOC_FIELDS as $code => $def)
+		$f = $files[self::DOC_FIELD] ?? null;
+		$list = [];
+		if (is_array($f) && isset($f['name']))
 		{
-			$f = $files[$code] ?? null;
-			$err = is_array($f) ? (int)($f['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
-			if (is_array($f['name'] ?? null))
+			// name[] - მასივები; ერთი ფაილი - სკალარები
+			foreach ((array)$f['name'] as $i => $n)
 			{
-				$err = UPLOAD_ERR_NO_FILE;
+				$list[] = [
+					'name' => (string)$n,
+					'type' => (string)(((array)($f['type'] ?? []))[$i] ?? ''),
+					'tmp_name' => (string)(((array)($f['tmp_name'] ?? []))[$i] ?? ''),
+					'error' => (int)(((array)($f['error'] ?? []))[$i] ?? UPLOAD_ERR_NO_FILE),
+					'size' => (int)(((array)($f['size'] ?? []))[$i] ?? 0),
+				];
 			}
-			if ($err === UPLOAD_ERR_NO_FILE)
-			{
-				if ($def['required'])
-				{
-					$missing[] = $def['name'];
-				}
-				continue;
-			}
-			if ($err !== UPLOAD_ERR_OK || empty($f['tmp_name']) || !is_uploaded_file($f['tmp_name']))
-			{
-				$error = '„' . $def['name'] . '" ვერ აიტვირთა - სცადეთ თავიდან.';
-
-				return null;
-			}
-			$name = trim(str_replace(['/', '\\', "\0"], '_', (string)$f['name']));
-			$ext = mb_strtolower(pathinfo($name, PATHINFO_EXTENSION));
-			if (!in_array($ext, self::DOC_EXT, true))
-			{
-				$error = '„' . $def['name'] . '": დასაშვებია მხოლოდ ' . implode(', ', self::DOC_EXT) . ' ფაილი.';
-
-				return null;
-			}
-			if ((int)$f['size'] <= 0 || (int)$f['size'] > self::DOC_MAX_SIZE)
-			{
-				$error = '„' . $def['name'] . '": ფაილი ცარიელია ან 20 MB-ზე დიდია.';
-
-				return null;
-			}
-			$out[$code] = [
-				'name' => $name,
-				'size' => (int)$f['size'],
-				'tmp_name' => (string)$f['tmp_name'],
-				'type' => (string)($f['type'] ?? ''),
-				'MODULE_ID' => 'iblock',
-			];
 		}
-		if ($missing)
+		$list = array_values(array_filter($list, function ($x) {
+			return $x['error'] !== UPLOAD_ERR_NO_FILE;
+		}));
+		if (!$list)
 		{
-			$error = 'ატვირთეთ ხელმოწერილი დოკუმენტები: ' . implode(', ', $missing) . '.';
+			$error = 'ატვირთეთ ხელმოწერილი დოკუმენტები (ველი „' . self::DOC_FIELD_NAME . '").';
 
 			return null;
 		}
+		if (count($list) > self::DOC_MAX_FILES)
+		{
+			$error = 'ერთად მაქსიმუმ ' . self::DOC_MAX_FILES . ' დოკუმენტი შეიძლება.';
 
-		return $out;
+			return null;
+		}
+		$values = [];
+		foreach ($list as $i => $x)
+		{
+			$name = trim(str_replace(['/', '\\', "\0"], '_', $x['name']));
+			if ($x['error'] !== UPLOAD_ERR_OK || $x['tmp_name'] === '' || !is_uploaded_file($x['tmp_name']))
+			{
+				$error = '„' . $name . '" ვერ აიტვირთა - სცადეთ თავიდან.';
+
+				return null;
+			}
+			$ext = mb_strtolower(pathinfo($name, PATHINFO_EXTENSION));
+			if (!in_array($ext, self::DOC_EXT, true))
+			{
+				$error = '„' . $name . '": დასაშვებია მხოლოდ ' . implode(', ', self::DOC_EXT) . ' ფაილი.';
+
+				return null;
+			}
+			if ($x['size'] <= 0 || $x['size'] > self::DOC_MAX_SIZE)
+			{
+				$error = '„' . $name . '": ფაილი ცარიელია ან 20 MB-ზე დიდია.';
+
+				return null;
+			}
+			$values['n' . $i] = ['VALUE' => [
+				'name' => $name,
+				'size' => $x['size'],
+				'tmp_name' => $x['tmp_name'],
+				'type' => $x['type'],
+				'MODULE_ID' => 'iblock',
+			]];
+		}
+
+		return [self::DOC_FIELD => $values];
 	}
 
 	/**
 	 * სია 21-ის ჩანაწერის დოკუმენტები (II ეტაპი).
-	 * @return array [['code', 'name' => ველი, 'file' => ფაილის სახელი, 'url' => სრული ბმული], ...]
+	 * @return array [['file' => ფაილის სახელი, 'url' => სრული ბმული], ...]
 	 */
 	public static function docLinks($elementId)
 	{
@@ -712,17 +742,14 @@ class Restructuring
 			return $out;
 		}
 		$props = $ob->GetProperties();
-		foreach (self::DOC_FIELDS as $code => $def)
+		foreach ((array)self::rawValue($props[self::DOC_FIELD] ?? []) as $fileId)
 		{
-			$fileId = (int)self::rawValue($props[$code] ?? []);
-			$file = $fileId > 0 ? \CFile::GetFileArray($fileId) : null;
+			$file = (int)$fileId > 0 ? \CFile::GetFileArray((int)$fileId) : null;
 			if ($file)
 			{
 				// ქართული სახელი და ჰარი ბმულში - კოდირებით, რომ კომენტარში / BP-ში ბმული არ გაწყდეს
 				$path = implode('/', array_map('rawurlencode', explode('/', (string)$file['SRC'])));
 				$out[] = [
-					'code' => $code,
-					'name' => $def['name'],
 					'file' => (string)$file['ORIGINAL_NAME'],
 					'url' => self::BASE_URL . $path,
 				];
@@ -732,13 +759,13 @@ class Restructuring
 		return $out;
 	}
 
-	/** დოკუმენტების ტექსტი BP-სა და კომენტარისთვის: „- დანართი 1: https://..." */
+	/** დოკუმენტების ტექსტი BP-სა და კომენტარისთვის: „- ხელშეკრულება.pdf: https://..." */
 	private static function docLinksText(array $links)
 	{
 		$lines = [];
 		foreach ($links as $l)
 		{
-			$lines[] = '- ' . $l['name'] . ': ' . $l['url'];
+			$lines[] = '- ' . $l['file'] . ': ' . $l['url'];
 		}
 
 		return $lines ? "დოკუმენტები:\n" . implode("\n", $lines) : 'დოკუმენტები: -';
@@ -747,7 +774,7 @@ class Restructuring
 	/**
 	 * II ეტაპი - „დასადასტურებლად გაგზავნა": ხელმოწერილი დოკუმენტები + ჩანაწერი სია 21-ში + დასტურის BP.
 	 * @param array $in იხ. prepare
-	 * @param array $files $_FILES (DOC_FIELDS კოდებით)
+	 * @param array $files $_FILES (ველი DOC_FIELD, მრავლობითი)
 	 * @return array ['status' => 200|400, 'TEXT' => string, 'elementId' => int]
 	 */
 	public static function saveFromCalculator(array $in, $userId, array $files = [])
@@ -757,6 +784,20 @@ class Restructuring
 		if ($p['error'] !== '')
 		{
 			return ['status' => 400, 'TEXT' => $p['error']];
+		}
+		// ხელმოწერილი დოკუმენტი შენახული კალკულაციით დაგენერირდა - იგზავნება მხოლოდ ის, უცვლელად
+		$saved = self::lastSavedCalc((int)$p['ctx']['saleId'], $p['state']);
+		if (!$saved || $saved['stale'] || (int)($in['savedId'] ?? 0) <= 0)
+		{
+			return ['status' => 400, 'TEXT' => 'ჯერ შეინახეთ კალკულაცია („კალკულაციის შენახვა") და მისით ჩამოტვირთეთ ხელშეკრულების ცვლილების დოკუმენტი.'];
+		}
+		if ((int)($in['savedId'] ?? 0) !== $saved['id'])
+		{
+			return ['status' => 400, 'TEXT' => 'ამ დილზე სხვა კალკულაცია შეინახა (#' . $saved['id'] . ') - განაახლეთ გვერდი.'];
+		}
+		if (!self::sameAsSaved($saved, $p['price'], $p['newRows']))
+		{
+			return ['status' => 400, 'TEXT' => 'გრაფიკი შენახულ კალკულაციას (#' . $saved['id'] . ') არ ემთხვევა - შეინახეთ თავიდან და დოკუმენტიც თავიდან ჩამოტვირთეთ.'];
 		}
 		$error = '';
 		$docs = self::collectDocs($files, $error);
@@ -1816,47 +1857,37 @@ class Restructuring
 	}
 
 	/**
-	 * სია 21-ში II ეტაპის დოკუმენტების ფაილის ველები (DOC_FIELDS), თუ არ არის. ერთჯერადი დაყენება კონსოლიდან:
-	 * Restructuring::ensureDocFields(); აბრუნებს შექმნილი ველების კოდებს.
+	 * სია 21-ში II ეტაპის დოკუმენტების ველი „დოკუმენტები" (DOC_FIELD, მრავლობითი ფაილი), თუ არ არის.
+	 * ერთჯერადი დაყენება კონსოლიდან: Restructuring::ensureDocField(); აბრუნებს ველის ID-ს (0 - ვერ შეიქმნა).
 	 */
-	public static function ensureDocFields()
+	public static function ensureDocField()
 	{
-		$created = [];
 		if (!Loader::includeModule('iblock'))
 		{
-			return $created;
+			return 0;
 		}
-		$sort = 300;
-		foreach (self::DOC_FIELDS as $code => $def)
+		$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => self::DOC_FIELD])->Fetch();
+		if ($exists)
 		{
-			$sort += 10;
-			$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => $code])->Fetch();
-			if ($exists)
-			{
-				continue;
-			}
-			$prop = new \CIBlockProperty();
-			$id = $prop->Add([
-				'IBLOCK_ID' => self::CALC_IBLOCK,
-				'NAME' => $def['name'],
-				'CODE' => $code,
-				'PROPERTY_TYPE' => 'F',
-				'MULTIPLE' => 'N',
-				'FILE_TYPE' => implode(', ', self::DOC_EXT),
-				'ACTIVE' => 'Y',
-				'SORT' => $sort,
-			]);
-			if ($id)
-			{
-				$created[] = $code;
-			}
-			else
-			{
-				self::log("ensureDocFields $code failed: " . $prop->LAST_ERROR);
-			}
+			return (int)$exists['ID'];
+		}
+		$prop = new \CIBlockProperty();
+		$id = (int)$prop->Add([
+			'IBLOCK_ID' => self::CALC_IBLOCK,
+			'NAME' => self::DOC_FIELD_NAME,
+			'CODE' => self::DOC_FIELD,
+			'PROPERTY_TYPE' => 'F',
+			'MULTIPLE' => 'Y',
+			'FILE_TYPE' => implode(', ', self::DOC_EXT),
+			'ACTIVE' => 'Y',
+			'SORT' => 310,
+		]);
+		if (!$id)
+		{
+			self::log('ensureDocField failed: ' . $prop->LAST_ERROR);
 		}
 
-		return $created;
+		return $id;
 	}
 
 	// ================================================================ helpers

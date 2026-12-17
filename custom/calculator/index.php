@@ -381,6 +381,9 @@ foreach ($conditionElements as $element) {
         @media (max-width: 600px)  { .doc-grid { grid-template-columns: 1fr; } }
         .doc-grid input[type=file] { height: auto; padding: 7px 8px; font-size: 12px; }
         .doc-grid .req { color: #dc2626; }
+        .doc-grid .doc-field { grid-column: span 2; }
+        @media (max-width: 600px) { .doc-grid .doc-field { grid-column: auto; } }
+        .doc-names { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.5; }
         .btn-calc-save {
             background: #fff; color: var(--primary-dark); border: 1.5px solid var(--primary);
             border-radius: 10px; padding: 10px 24px; font-size: 14px; font-weight: 600; cursor: pointer;
@@ -388,6 +391,17 @@ foreach ($conditionElements as $element) {
         .btn-calc-save:hover { background: #eef2ff; }
         .btn-calc-save:disabled { opacity: 0.6; cursor: not-allowed; }
         .send-hint { align-self: center; font-size: 12px; color: #b45309; }
+        /* I ეტაპი გრაფიკის ქვემოთ; II ეტაპი (დოკუმენტი, ატვირთვა, გაგზავნა) - მხოლოდ შენახული კალკულაციისას */
+        .restruct-save { margin: 16px 0; align-items: center; }
+        .calc-hint { font-size: 12px; color: var(--muted); }
+        .btn-calc-save.saved, .btn-calc-save.saved:disabled { background: #ecfdf5; color: #047857; border-color: #059669; opacity: 1; cursor: default; }
+        .stage2-doc { margin-bottom: 16px; }
+        .btn-doc {
+            background: #fff; color: #047857; border: 1.5px solid #059669;
+            border-radius: 10px; padding: 10px 24px; font-size: 14px; font-weight: 600; cursor: pointer;
+        }
+        .btn-doc:hover { background: #ecfdf5; }
+        #stage2Panel .actions { margin-top: 16px; align-items: center; }
 
     </style>
 </head>
@@ -597,26 +611,6 @@ foreach ($conditionElements as $element) {
     </div>
 </div>
 
-<?php if ($restruct): ?>
-<!-- რესტრუქტურიზაცია, ორი ეტაპი: I - კალკულაციის შენახვა, II - ხელმოწერილი დოკუმენტები და დასადასტურებლად გაგზავნა -->
-<div class="card-panel">
-    <h3>ხელმოწერილი დოკუმენტები</h3>
-    <ol class="restruct-steps">
-        <li><b>კალკულაციის შენახვა</b> - გამოთვალეთ გრაფიკი და შეინახეთ (დასტური არ სჭირდება). შენახული კალკულაციით დილიდან გენერირდება ხელშეკრულების ცვლილების დოკუმენტი.</li>
-        <li><b>დასადასტურებლად გაგზავნა</b> - ხელმოწერის შემდეგ ატვირთეთ დოკუმენტები და გააგზავნეთ. დაადასტურებს ნუკი ან ადმინი, მერე შეიცვლება გრაფიკი.</li>
-    </ol>
-    <div class="doc-grid">
-        <?php foreach (Restructuring::DOC_FIELDS as $docCode => $docDef): ?>
-        <div class="field">
-            <label><?= htmlspecialcharsbx($docDef['name']) ?><?= $docDef['required'] ? ' <span class="req">*</span>' : ' (არასავალდებულო)' ?></label>
-            <input type="file" class="doc-input" data-code="<?= $docCode ?>" data-name="<?= htmlspecialcharsbx($docDef['name']) ?>"
-                   data-required="<?= $docDef['required'] ? '1' : '' ?>" accept=".<?= implode(',.', Restructuring::DOC_EXT) ?>" onchange="updateSendState()">
-        </div>
-        <?php endforeach; ?>
-    </div>
-</div>
-<?php endif; ?>
-
 <?php if (!$restruct): ?>
 <div style="position:fixed; top:16px; right:16px; z-index:9999; display:flex; gap:8px;">
     <button class="btn-offer-ka" onclick="openOffer('ka')">🇬🇪 ქართული ოფერი</button>
@@ -626,16 +620,44 @@ foreach ($conditionElements as $element) {
 
 <div class="actions">
     <button class="btn-calc" onclick="getAndFillGraph()">გამოთვლა</button>
-    <?php if ($restruct): ?>
-    <button class="btn-calc-save hidden" id="saveCalcBTN" onclick="saveRestructCalc()">კალკულაციის შენახვა</button>
-    <?php endif; ?>
+    <?php if (!$restruct): ?>
     <button class="btn-save hidden" id="saveBTN" onclick="saveGraph()">შენახვა</button>
-    <?php if ($restruct): ?>
-    <span class="send-hint hidden" id="sendHint"></span>
     <?php endif; ?>
 </div>
 
 <table id="graphData" class="table-graph"></table>
+
+<?php if ($restruct): ?>
+<!-- რესტრუქტურიზაცია, ორი ეტაპი. I - კალკულაციის შენახვა (გრაფიკის ქვემოთ, დასტურის გარეშე) -->
+<div class="actions restruct-save">
+    <button class="btn-calc-save hidden" id="saveCalcBTN" onclick="saveRestructCalc()">კალკულაციის შენახვა</button>
+    <span class="calc-hint hidden" id="calcHint">დასტური არ სჭირდება. შენახვის შემდეგ გამოჩნდება დოკუმენტი, ატვირთვა და გაგზავნა.</span>
+</div>
+
+<!-- II - ჩანს მხოლოდ მაშინ, როცა ეკრანზე შენახული კალკულაციაა (შეცვლისას ქრება, სანამ თავიდან არ შეინახება) -->
+<div class="card-panel hidden" id="stage2Panel">
+    <h3>ხელმოწერილი დოკუმენტები და დასადასტურებლად გაგზავნა</h3>
+    <ol class="restruct-steps">
+        <li>ჩამოტვირთეთ <b>ხელშეკრულების ცვლილების დოკუმენტი</b> (შენახული კალკულაციით) და მოაწერინეთ ხელი.</li>
+        <li>ატვირთეთ ხელმოწერილი <b>დოკუმენტები</b> - შეიძლება რამდენიმე ფაილი ერთად.</li>
+        <li><b>გააგზავნეთ დასადასტურებლად</b> - დაადასტურებს ნუკი ან ადმინი, მერე შეიცვლება გრაფიკი.</li>
+    </ol>
+    <div class="stage2-doc">
+        <button type="button" class="btn-doc" onclick="openRestructDoc()">დოკუმენტის ჩამოტვირთვა</button>
+    </div>
+    <div class="doc-grid">
+        <div class="field doc-field">
+            <label><?= htmlspecialcharsbx(Restructuring::DOC_FIELD_NAME) ?> <span class="req">*</span></label>
+            <input type="file" id="docInput" multiple accept=".<?= implode(',.', Restructuring::DOC_EXT) ?>" onchange="updateSendState()">
+            <div class="doc-names" id="docNames"></div>
+        </div>
+    </div>
+    <div class="actions">
+        <button class="btn-save hidden" id="saveBTN" onclick="saveGraph()">დასადასტურებლად გაგზავნა</button>
+        <span class="send-hint hidden" id="sendHint"></span>
+    </div>
+</div>
+<?php endif; ?>
 
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -671,6 +693,8 @@ const CONFIG = {
         'nextNo' => $restruct['nextNo'],
         // I ეტაპის შენახული კალკულაცია (ჩასატვირთად), null თუ არ არის
         'saved' => $restruct['saved'],
+        // II ეტაპის დოკუმენტების ველი (მრავლობითი)
+        'docField' => Restructuring::DOC_FIELD,
     ], JSON_UNESCAPED_UNICODE) : 'null' ?>,
 };
 
@@ -1213,24 +1237,59 @@ function toggleSave(on) {
     (on ? show : hide)('saveBTN');
     if (CONFIG.restruct) {
         (on ? show : hide)('saveCalcBTN');
-        updateSendState();
+        updateStage2();
     }
 }
 
-// II ეტაპი: სავალდებულო დოკუმენტების გარეშე გაგზავნა არ შეიძლება
-function missingDocs() {
-    return Array.from(document.querySelectorAll('.doc-input'))
-        .filter(el => el.dataset.required && !el.files.length)
-        .map(el => el.dataset.name);
+// I ეტაპის შენახული კალკულაცია, რომლითაც დოკუმენტი გენერირდება: {id, sig}. II ეტაპი (დოკუმენტი, ატვირთვა, გაგზავნა)
+// ჩანს მხოლოდ მაშინ, როცა ეკრანზე ზუსტად ის გრაფიკია; რამე შეიცვალა - ქრება, სანამ თავიდან არ შეინახება
+let savedCalc = null;
+
+// ეკრანის გრაფიკის ანაბეჭდი (ფასი + ახალი გადახდები), იგივე, რასაც სერვერი შენახულს ადარებს; '' - გრაფიკი არ არის
+function restructSig() {
+    const tbody = document.querySelector('#graphData tbody');
+    if (!tbody || !tbody.rows.length) return '';
+    const rows = Array.from(tbody.rows).filter(row => !row.dataset.paid).map(row => [
+        row.cells[1].querySelector('input').value,
+        parseFormattedNumber(row.cells[2].querySelector('input').value),
+        row.dataset.type || 'inst',
+    ]);
+    return JSON.stringify([parseFormattedNumber(getValue('price')), rows]);
+}
+
+function updateStage2() {
+    if (!CONFIG.restruct) return;
+    const btn = document.getElementById('saveCalcBTN');
+    const sig = restructSig();
+    const on = !btn.classList.contains('hidden') && !!savedCalc && sig !== '' && sig === savedCalc.sig;
+    document.getElementById('stage2Panel').classList.toggle('hidden', !on);
+    btn.textContent = on ? 'კალკულაცია შენახულია (#' + savedCalc.id + ')' : 'კალკულაციის შენახვა';
+    btn.classList.toggle('saved', on);
+    btn.disabled = isSaving || on;
+    document.getElementById('calcHint').classList.toggle('hidden', on || btn.classList.contains('hidden'));
+    updateSendState();
+}
+
+// ხელშეკრულების ცვლილების დოკუმენტი: დილის დოკუმენტების გენერაცია, მხოლოდ რესტრუქტურიზაციის შაბლონებით
+function openRestructDoc() {
+    window.open('/crm/deal/docs-generation.php?dealid=' + encodeURIComponent(CONFIG.dealID) + '&restruct=Y', '_blank');
+}
+
+// II ეტაპი: დოკუმენტების (ერთი ფაილი მაინც) გარეშე გაგზავნა არ შეიძლება
+function docFiles() {
+    const el = document.getElementById('docInput');
+    return el ? Array.from(el.files) : [];
 }
 function updateSendState() {
     if (!CONFIG.restruct) return;
     const btn = document.getElementById('saveBTN');
     const hint = document.getElementById('sendHint');
-    const missing = missingDocs();
-    btn.disabled = isSaving || missing.length > 0;
-    hint.textContent = missing.length ? 'გაგზავნისთვის ატვირთეთ: ' + missing.join(', ') : '';
-    hint.classList.toggle('hidden', btn.classList.contains('hidden') || !missing.length);
+    const files = docFiles();
+    document.getElementById('docNames').textContent = files.length
+        ? 'არჩეულია ' + files.length + ': ' + files.map(f => f.name).join(', ') : '';
+    btn.disabled = isSaving || !files.length;
+    hint.textContent = files.length ? '' : 'გაგზავნისთვის ატვირთეთ დოკუმენტები';
+    hint.classList.toggle('hidden', btn.classList.contains('hidden') || files.length > 0);
 }
 
 // რესტრუქტურიზაციის მონაცემები სერვერისთვის (ორივე ეტაპი); null - შეცდომა (უკვე ნაჩვენებია)
@@ -1261,6 +1320,8 @@ function restructPayload(action) {
     RESTRUCT_FORM_FIELDS.forEach(id => { form[id] = getValue(id); });
     return {
         action: action,
+        // II ეტაპი: რომელ შენახულ კალკულაციას აგზავნის (სერვერი ადარებს)
+        savedId: savedCalc ? savedCalc.id : 0,
         sessid: R.sessid,
         dealId: R.openedFrom,
         hash: R.hash,
@@ -1305,11 +1366,11 @@ async function saveRestructCalc() {
     const payload = restructPayload('save');
     if (!payload) return;
 
+    const sig = restructSig();
     isSaving = true;
-    const btn = document.getElementById('saveCalcBTN');
-    btn.disabled = true;
-    updateSendState();
+    document.getElementById('saveCalcBTN').disabled = true;
     showLoading('ინახება...');
+    let saved = false;
     try {
         const res = await fetch('/rest/local/api/calculator/saveRestructuring.php', {
             method: 'POST',
@@ -1319,13 +1380,15 @@ async function saveRestructCalc() {
         });
         const data = await res.json();
         if (data.status === 200) {
-            setSavedInfo(`კალკულაცია ${graphLink(data.elementId)} შეინახა. შემდეგი ნაბიჯი: დილიდან დააგენერირეთ ხელშეკრულების ცვლილების დოკუმენტი, `
+            saved = true;
+            savedCalc = { id: parseInt(data.elementId), sig: sig };
+            setSavedInfo(`კალკულაცია ${graphLink(data.elementId)} შეინახა. ქვემოთ ჩამოტვირთეთ ხელშეკრულების ცვლილების დოკუმენტი, `
                 + `ხელმოწერის შემდეგ ატვირთეთ დოკუმენტები და დააჭირეთ „დასადასტურებლად გაგზავნა"-ს.`, false);
         }
         await Swal.fire({
             icon: data.status === 200 ? 'success' : 'warning',
             title: data.TEXT,
-            text: data.status === 200 ? 'შემდეგი ნაბიჯი: ხელშეკრულების ცვლილების დოკუმენტი და ხელმოწერილი დოკუმენტების ატვირთვა.' : '',
+            text: data.status === 200 ? 'ქვემოთ: დოკუმენტის ჩამოტვირთვა, ხელმოწერილი დოკუმენტების ატვირთვა და გაგზავნა.' : '',
             confirmButtonColor: '#4f46e5'
         });
     } catch (e) {
@@ -1333,24 +1396,25 @@ async function saveRestructCalc() {
         alert('შენახვა ვერ მოხერხდა');
     } finally {
         isSaving = false;
-        btn.disabled = false;
-        updateSendState();
+        updateStage2();
+    }
+    if (saved) {
+        document.getElementById('stage2Panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 }
 
 // II ეტაპი - ხელმოწერილი დოკუმენტები + ახალი გადახდები სერვერზე (სია 21 + დასტურის BP)
 async function saveRestructuring() {
     if (isSaving) return;
-    const missing = missingDocs();
-    if (missing.length) { alert('გაგზავნისთვის ატვირთეთ: ' + missing.join(', ')); return; }
+    if (!savedCalc || restructSig() !== savedCalc.sig) { alert('ჯერ შეინახეთ კალკულაცია'); updateStage2(); return; }
+    const files = docFiles();
+    if (!files.length) { alert('გაგზავნისთვის ატვირთეთ დოკუმენტები'); return; }
     const payload = restructPayload('send');
     if (!payload) return;
 
     const fd = new FormData();
     fd.append('payload', JSON.stringify(payload));
-    document.querySelectorAll('.doc-input').forEach(el => {
-        if (el.files.length) fd.append(el.dataset.code, el.files[0], el.files[0].name);
-    });
+    files.forEach(f => fd.append(CONFIG.restruct.docField + '[]', f, f.name));
 
     isSaving = true;
     const saveBtn = document.getElementById('saveBTN');
@@ -1373,6 +1437,7 @@ async function saveRestructuring() {
             confirmButtonColor: '#4f46e5'
         });
         if (data.status === 200) {
+            savedCalc = null;
             toggleSave(false);
             setSavedInfo('', false);
             if (swalResult.isConfirmed) {
@@ -1385,8 +1450,7 @@ async function saveRestructuring() {
     } finally {
         isSaving = false;
         saveBtn.textContent = saveBtnText;
-        document.getElementById('saveCalcBTN').disabled = false;
-        updateSendState();
+        updateStage2();
     }
 }
 
@@ -1409,13 +1473,24 @@ function loadSavedCalc(s) {
     setValue('commentInput', s.comment || '');
     fillRestructGraph({ result: s.rows });
     updateSaveButtonText();
+    // გასული თარიღით გაგზავნა არ შეიძლება (სერვერი უარყოფს) - II ეტაპი არ ჩანს, სანამ თავიდან არ შეინახება
+    savedCalc = s.past ? null : { id: parseInt(s.id), sig: restructSig() };
     toggleSave(true);
-    let html = `ჩატვირთულია შენახული კალკულაცია ${graphLink(s.id)} (${when}). ხელმოწერილი დოკუმენტების ატვირთვის შემდეგ გააგზავნეთ დასადასტურებლად; `
+    let html = `ჩატვირთულია შენახული კალკულაცია ${graphLink(s.id)} (${when}). ქვემოთ ჩამოტვირთეთ დოკუმენტი, ატვირთეთ ხელმოწერილი დოკუმენტები და გააგზავნეთ დასადასტურებლად; `
         + 'გრაფიკის შესაცვლელად გამოთვალეთ და შეინახეთ თავიდან.';
     if (s.past) {
-        html += '<br><b>ყურადღება:</b> ახალი გრაფიკის პირველი გადახდის თარიღი უკვე გავიდა - შეცვალეთ თარიღი და გამოთვალეთ თავიდან.';
+        html = `შენახული კალკულაცია ${graphLink(s.id)} (${when}) ჩატვირთულია, მაგრამ <b>ახალი გრაფიკის პირველი გადახდის თარიღი უკვე გავიდა</b> - `
+            + 'შეცვალეთ თარიღი, გამოთვალეთ და შეინახეთ თავიდან (დოკუმენტიც თავიდან უნდა დაგენერირდეს).';
     }
     setSavedInfo(html, !!s.past);
+}
+
+// რესტრუქტურიზაცია: ველის ან გრაფიკის ნებისმიერი ცვლილება შენახულ კალკულაციასთან შედარდება (II ეტაპი ქრება/ჩნდება)
+if (CONFIG.restruct) {
+    ['input', 'change'].forEach(type => document.addEventListener(type, e => {
+        const id = e.target && e.target.id;
+        if (id !== 'docInput' && id !== 'commentInput') updateStage2();
+    }));
 }
 
 async function saveGraph() {

@@ -558,6 +558,8 @@ function generateDocument($fileData, $variables, $convertToPdf = true) {
         }
     }
 
+    // გრძელი სახელი ჯერ (როგორც $scalars): „grapik_geo" არ უნდა დაემთხვეს „restr_new_grapik_geo"-ს შიგნით
+    uksort($tableVars, fn($a, $b) => strlen($b) - strlen($a));
     foreach ($tableVars as $placeholder => $html) {
         if (empty($html)) continue;
         wd_replace_placeholder_with_xml($dom, $xp, $placeholder, wd_html_table_to_ooxml($html));
@@ -666,6 +668,11 @@ $productTypeDebug = array();
 $dealProductType = getDealProductType($deal, $productTypeDebug);
 $dealProjectRaw  = $deal["UF_CRM_1779277729207"] ?? '';   // add once here
 $dealProj        = mb_strtoupper(trim($dealProjectRaw));
+// „ყველა" = ყველა პროექტი / ტიპი. mb_strtoupper ქართულს მთავრულად აქცევს (ყველა -> ᲧᲕᲔᲚᲐ), ამიტომ ვადარებთ იმავე ფორმით
+$allUpper        = mb_strtoupper('ყველა');
+// რესტრუქტურიზაციის კალკულატორის ღილაკიდან „დოკუმენტის ჩამოტვირთვა" (?restruct=Y): მხოლოდ ხელშეკრულების ცვლილების
+// შაბლონები (ფაილის სახელი RESTRUCT$ენა$პროექტი$ტიპი$სახელი.docx, მაგ. RESTRUCT$GEO$ყველა$ყველა$ხელშეკრულების ცვლილება.docx)
+$restructDocs    = ($_GET['restruct'] ?? '') === 'Y';
 
 $available_files = array();
 $productTypeOverrides = array(
@@ -676,6 +683,8 @@ $productTypeOverrides = array(
 foreach ($filesarr as $f) {
     $meta = parseDocFileMeta($f["NAME"]);
     if (!$meta) continue;
+    // RESTRUCT შაბლონები მხოლოდ კალკულატორიდან (შენახული კალკულაციით), დანარჩენი - მხოლოდ ჩვეულებრივ სიაში
+    if ($restructDocs !== (mb_strtoupper(trim($meta['sale_type'])) === 'RESTRUCT')) continue;
 
     if (isset($productTypeOverrides[(int)$f['ID']])) {
         $meta['product_type'] = $productTypeOverrides[(int)$f['ID']];
@@ -683,13 +692,14 @@ foreach ($filesarr as $f) {
 
     $metaProj = mb_strtoupper(trim($meta['project']));
     $projectMatches = (
-        $metaProj === 'ყველა'
+        $metaProj === $allUpper
         || $metaProj === $dealProj
         || mb_strpos($dealProj, $metaProj) !== false
     );
     if (!$projectMatches) continue;
 
-    if ($dealProductType !== '' && mb_strtoupper(trim($meta['product_type'])) !== mb_strtoupper(trim($dealProductType))) continue;
+    $metaType = mb_strtoupper(trim($meta['product_type']));
+    if ($dealProductType !== '' && $metaType !== $allUpper && $metaType !== mb_strtoupper(trim($dealProductType))) continue;
 
     $meta['ID']   = $f['ID'];
     $meta['NAME'] = $f['NAME'];
@@ -1028,8 +1038,13 @@ if (!empty($_POST)) {
 <body>
 <div class="shell">
     <div class="page-head">
+        <?php if ($restructDocs): ?>
+        <h1>ხელშეკრულების ცვლილება</h1>
+        <p>რესტრუქტურიზაციის შენახული კალკულაციით - აირჩიეთ ენა და შაბლონი</p>
+        <?php else: ?>
         <h1>დოკუმენტის გენერაცია</h1>
         <p>აირჩიეთ ენა და შაბლონი</p>
+        <?php endif; ?>
     </div>
     <div class="card">
         <form method="post" action="<?php echo $_SERVER['PHP_SELF'] . '?dealid=' . $dealid; ?>" id="docForm">
@@ -1088,8 +1103,12 @@ if (!empty($_POST)) {
     // Language display labels
     var LANG_LABELS = { GEO: 'ქართული', ENG: 'English', RUS: 'Русский' };
 
+    var restructDocs = <?= json_encode($restructDocs); ?>;
+
     if (get) {
         document.querySelector('.card').innerHTML = '<div class="error-box">&#9888; ' + code + '</div>';
+    } else if (restructDocs && !availableFiles.length) {
+        document.querySelector('.card').innerHTML = '<div class="error-box">&#9888; ხელშეკრულების ცვლილების (რესტრუქტურიზაციის) შაბლონი ჯერ არ არის ატვირთული - მიმართეთ ადმინისტრატორს.</div>';
     } else {
         document.getElementById('popup').value   = pop_up;
         document.getElementById('deal_id').value = deal_id;
