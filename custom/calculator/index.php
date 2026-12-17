@@ -619,7 +619,7 @@ foreach ($conditionElements as $element) {
 <?php endif; ?>
 
 <div class="actions">
-    <button class="btn-calc" onclick="getAndFillGraph()">გამოთვლა</button>
+    <button class="btn-calc" onclick="calcAndScroll()">გამოთვლა</button>
     <?php if (!$restruct): ?>
     <button class="btn-save hidden" id="saveBTN" onclick="saveGraph()">შენახვა</button>
     <?php endif; ?>
@@ -1090,6 +1090,14 @@ function onLastChange(type) {
     onRangePlanPctChange();
 }
 
+// ღილაკი „გამოთვლა": გამოთვლის შემდეგ გვერდი ჩადის გრაფიკზე; შეცდომისას - შეცდომაზე (ის გვერდის თავშია)
+async function calcAndScroll() {
+    await getAndFillGraph();
+    const err = document.getElementById('errors');
+    const target = err.textContent.trim() ? err : document.getElementById('graphData');
+    if (target.innerHTML.trim()) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 async function getAndFillGraph() {
     const mode = getValue('paymentMode');
     const typeSelected = mode === 'internal' ? getValue('type_select') : mode;
@@ -1270,9 +1278,20 @@ function updateStage2() {
     updateSendState();
 }
 
-// ხელშეკრულების ცვლილების დოკუმენტი: დილის დოკუმენტების გენერაცია, მხოლოდ რესტრუქტურიზაციის შაბლონებით
+// ხელშეკრულების ცვლილების დოკუმენტი: დილის დოკუმენტების გენერაცია, მხოლოდ რესტრუქტურიზაციის შაბლონებით.
+// იხსნება გვერდით პანელში (როგორც დილის ღილაკი „დოკუმენტები"); პანელის გარეშე - ახალ ტაბში, პორტალის მენიუს გარეშე
 function openRestructDoc() {
-    window.open('/crm/deal/docs-generation.php?dealid=' + encodeURIComponent(CONFIG.dealID) + '&restruct=Y', '_blank');
+    const url = '/crm/deal/docs-generation.php?dealid=' + encodeURIComponent(CONFIG.dealID) + '&restruct=Y';
+    let bx = null;
+    try { bx = (window.top.BX && window.top.BX.SidePanel) ? window.top.BX : null; } catch (e) {}
+    if (!bx && typeof BX !== 'undefined' && BX.SidePanel) bx = BX;
+    if (bx) {
+        bx.SidePanel.Instance.open(location.origin + url, {
+            width: 650, cacheable: false, allowChangeHistory: false, title: 'ხელშეკრულების ცვლილება'
+        });
+        return;
+    }
+    window.open(url + '&IFRAME=Y&IFRAME_TYPE=SIDE_SLIDER', '_blank');
 }
 
 // II ეტაპი: დოკუმენტების (ერთი ფაილი მაინც) გარეშე გაგზავნა არ შეიძლება

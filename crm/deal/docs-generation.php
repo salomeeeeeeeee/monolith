@@ -1155,8 +1155,11 @@ if (!empty($_POST)) {
 
         document.getElementById('docForm').addEventListener('submit', function () {
             var btn = this.querySelector('.btn-submit');
+            var html = btn.innerHTML;
             btn.textContent = 'მიმდინარეობს...';
             btn.disabled = true;
+            // ფაილი ჩამოიტვირთება და გვერდი არ განახლდება - ღილაკი ბრუნდება (მეორე ფორმატის / შაბლონის ჩამოსატვირთად)
+            setTimeout(function () { btn.innerHTML = html; btn.disabled = false; }, 6000);
         });
     }
 </script>
