@@ -1,8 +1,10 @@
 <?php
 /**
- * კლიენტის ცვლილება - AJAX (index.php ფორმიდან):
- * action=search (q, dealId) - კონტაქტის ძებნა; action=submit (multipart) - ცვლილება.
- * ლოგიკა: local/php_interface/owner_change.php (OwnerChange).
+ * კლიენტის ცვლილება - AJAX (index.php):
+ *  action=search      (q, dealId)                        - კონტაქტის ძებნა
+ *  action=save_client (dealId, newContactId, c_*)        - ეტაპი 1: ახალი კლიენტი -> After Sales დილის ველებში
+ *  action=start_bp    (dealId, fileId)                   - ეტაპი 3: ბიზნეს-პროცესი 113 (პარამეტრი ClientChangeDoc)
+ * დოკუმენტის გენერაცია (ეტაპი 2): docgen.php. ლოგიკა: local/php_interface/owner_change.php (OwnerChange).
  */
 define('NO_KEEP_STATISTIC', true);
 define('NO_AGENT_CHECK', true);
@@ -43,34 +45,30 @@ try
 {
 	if ($action === 'search')
 	{
-		$ctx = OwnerChange::context($dealId);
-		if (!OwnerChange::canUse($userId, $ctx))
+		$ctx = OwnerChange::clientContext($dealId);
+		if ($ctx['error'] !== '' || !OwnerChange::canUse($userId, $ctx))
 		{
-			$send(['ok' => false, 'error' => 'უფლება არ გაქვთ.'], 403);
+			$send(['ok' => false, 'error' => $ctx['error'] ?: 'უფლება არ გაქვთ.'], 403);
 		}
 		$send(['ok' => true, 'items' => OwnerChange::search((string)($_POST['q'] ?? ''))]);
 	}
 
-	if ($action === 'submit')
+	if ($action === 'save_client')
 	{
 		$contact = [];
 		foreach (array_keys(OwnerChange::FIELDS) as $k)
 		{
 			$contact[$k] = (string)($_POST['c_' . $k] ?? '');
 		}
-		$result = OwnerChange::submit($dealId, $userId, [
-			'oldContactIds' => (array)($_POST['oldContactIds'] ?? []),
+		$send(OwnerChange::saveNewClient($dealId, $userId, [
 			'newContactId' => (int)($_POST['newContactId'] ?? 0),
 			'contact' => $contact,
-			'changeDate' => (string)($_POST['changeDate'] ?? ''),
-			'comment' => (string)($_POST['comment'] ?? ''),
-			'extraDeals' => (array)($_POST['extraDeals'] ?? []),
-		], $_FILES['files'] ?? []);
-		if (!empty($result['ok']) && $result['id'])
-		{
-			$result['viewUrl'] = '/custom/ownerchange/view.php?id=' . (int)$result['id'];
-		}
-		$send($result);
+		]));
+	}
+
+	if ($action === 'start_bp')
+	{
+		$send(OwnerChange::startClientWorkflow($dealId, $userId, (int)($_POST['fileId'] ?? 0)));
 	}
 }
 catch (\Throwable $e)

@@ -1,10 +1,11 @@
 <?php
 /**
- * მესაკუთრის ცვლილება (სლაიდერი, ტულბარის ღილაკიდან).
- * ?dealid=<ID> - After Sales დილი (კატ. 2) ან გაყიდული დილი (WON); ცვლილება ორივეზე ხდება.
- * მიმდინარე მესაკუთრე(ები) -> ახალი მესაკუთრე (ძებნა ან ახალი კონტაქტი) -> დეტალები/ფაილები -> დადასტურება.
- * გაგზავნა: api.php. ლოგიკა: local/php_interface/include/ownerChange.php.
- * კატ. 2-ის დილზე იგივე გვერდი მუშაობს როგორც „კლიენტის ცვლილება" (OwnerChange::labels('client')).
+ * კლიენტის ცვლილება — 3 ეტაპი (სლაიდერი After Sales დილის ტულბარიდან):
+ *  1. ახალი კლიენტი (ძებნა ან ახალი კონტაქტი) -> მონაცემები After Sales დილის ველებში (კონტაქტები არ იცვლება).
+ *  2. დოკუმენტის გენერაცია (Disk ფაილი OwnerChange::DOC_ID) -> ჩამოტვირთვა.
+ *  3. ბიზნეს-პროცესი 113, დოკუმენტი პარამეტრად (ClientChangeDoc).
+ * AJAX: api.php (search / save_client / start_bp), docgen.php (generate / download).
+ * ლოგიკა: local/php_interface/owner_change.php.
  */
 define('NO_KEEP_STATISTIC', true);
 
@@ -24,11 +25,8 @@ $h = function ($v) {
 $userId = (int)$USER->GetID();
 $dealId = (int)($_GET['dealid'] ?? 0);
 $moduleReady = class_exists('OwnerChange');
-$ctx = $moduleReady ? OwnerChange::context($dealId) : null;
-$L = $moduleReady
-	? OwnerChange::labels($ctx['mode'] ?? 'owner')
-	: ['mode' => 'client', 'title' => 'კლიენტის ცვლილება', 'saleDeal' => 'გაყიდული დილი'];
-$isClient = $L['mode'] === 'client';
+$ctx = $moduleReady ? OwnerChange::clientContext($dealId) : null;
+$L = $moduleReady ? OwnerChange::labels('client') : ['title' => 'კლიენტის ცვლილება'];
 
 if (!$moduleReady)
 {
@@ -40,11 +38,7 @@ elseif ($ctx['error'] !== '')
 }
 elseif (!OwnerChange::canUse($userId, $ctx))
 {
-	$error = $L['whoGen'] . ' ცვლილების უფლება არ გაქვთ.';
-}
-elseif (!OwnerChange::iblockId())
-{
-	$error = $L['whoGen'] . ' ცვლილების სია არ არის შექმნილი (გაუშვით /custom/ownerchange/install.php).';
+	$error = 'კლიენტის ცვლილების უფლება არ გაქვთ.';
 }
 else
 {
@@ -52,35 +46,21 @@ else
 }
 
 $owners = $ctx ? $ctx['owners'] : [];
-$primaryId = $ctx && $ctx['bindings'] ? (int)$ctx['bindings'][0]['CONTACT_ID'] : 0;
-$others = $error === '' ? OwnerChange::otherDeals(array_column($owners, 'id'), $ctx['saleId']) : [];
 $propertyText = $ctx ? OwnerChange::propertyText($ctx['property']) : '';
-$history = $ctx && ($ctx['saleId'] || $ctx['asId']) ? OwnerChange::getDealHistory($ctx['saleId'], $ctx['asId']) : [];
-
-// შეტყობინების მიმღებები (BP-ში შეიძლება შეიცვალოს)
-$recipients = [];
-if ($ctx)
+$templates = $error === '' ? OwnerChange::docTemplates($ctx) : [];
+$state = $error === '' ? OwnerChange::sessionState($dealId) : ['data' => [], 'docs' => []];
+$savedName = $ctx ? $ctx['savedName'] : '';
+// ეტაპი 1-ში ამ სესიაში უკვე შენახულია -> ვიწყებთ მე-2-დან
+$startStep = !empty($state['data']) ? 2 : 1;
+$docsJs = [];
+foreach ((array)($state['docs'] ?? []) as $fid => $name)
 {
-	if ($ctx['sale'] && (int)$ctx['sale']['ASSIGNED_BY_ID'] > 0)
-	{
-		$recipients[(int)$ctx['sale']['ASSIGNED_BY_ID']] = OwnerChange::userName($ctx['sale']['ASSIGNED_BY_ID']) . ' (' . $L['saleDealGen'] . ' პასუხისმგებელი)';
-	}
-	if ($ctx['as'] && (int)$ctx['as']['ASSIGNED_BY_ID'] > 0 && !isset($recipients[(int)$ctx['as']['ASSIGNED_BY_ID']]))
-	{
-		$recipients[(int)$ctx['as']['ASSIGNED_BY_ID']] = OwnerChange::userName($ctx['as']['ASSIGNED_BY_ID']) . ' (After Sales დილის პასუხისმგებელი)';
-	}
+	$docsJs[] = ['fileId' => (int)$fid, 'name' => $name,
+		'downloadUrl' => '/custom/ownerchange/docgen.php?action=download&dealId=' . $dealId . '&fileId=' . (int)$fid . '&sessid=' . bitrix_sessid()];
 }
-
-// შეტყობინება მხოლოდ მაშინ, თუ BP მითითებულია (crm / owner_change_bp_template)
-$notifyOn = (int)\COption::GetOptionString('crm', 'owner_change_bp_template', '0') > 0;
-if (!$notifyOn)
-{
-	$recipients = [];
-}
-
-$jsOwners = array_map(function ($c) use ($primaryId) {
-	return $c + ['primary' => $c['id'] === $primaryId];
-}, $owners);
+$tplJs = array_map(function ($t) {
+	return ['id' => $t['ID'], 'name' => $t['display_name'], 'langs' => array_values($t['filter_langs'])];
+}, $templates);
 
 $calendarIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
 ?><!DOCTYPE html>
@@ -319,6 +299,50 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 	.swap { flex-direction: column; }
 	.swap .ar { transform: rotate(90deg); }
 }
+
+/* ── ეტაპები ── */
+.stepper { display: flex; gap: 0; margin: 0 0 18px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); counter-reset: st; }
+.stepper .st { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px; color: var(--faint); font-weight: 600; font-size: 13px; position: relative; }
+.stepper .st + .st::before { content: ""; position: absolute; left: -6px; top: 50%; width: 12px; height: 2px; background: var(--line-strong); }
+.stepper .st .n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; border: 2px solid var(--line-strong); color: var(--faint); background: #fff; }
+.stepper .st .t { line-height: 1.25; }
+.stepper .st .t small { display: block; font-weight: 400; font-size: 11px; color: var(--faint); }
+.stepper .st.on { background: var(--accent-bg); color: var(--navy); }
+.stepper .st.on .n { border-color: var(--accent); color: #fff; background: var(--accent); }
+.stepper .st.done { color: var(--navy); cursor: pointer; }
+.stepper .st.done .n { border-color: var(--accent); color: var(--accent); background: var(--accent-bg); font-size: 0; }
+.stepper .st.done .n::after { content: "✓"; font-size: 13px; }
+.stepper .st.done:hover { background: #f4f7fa; }
+.step { animation: fade .18s ease-out; }
+
+.saved-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 16px; border-radius: 12px; background: var(--accent-bg); border: 1px solid var(--accent-soft); }
+.saved-banner .main { flex: 1; }
+.summary { display: flex; align-items: center; gap: 12px; }
+.summary .main { flex: 1; min-width: 0; }
+.summary .nm { font-weight: 700; font-size: 15px; color: var(--navy); }
+
+.fmt { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-width: 360px; }
+.fmt input { position: absolute; opacity: 0; width: 0; height: 0; }
+.fmt label { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; font-weight: 600; color: var(--muted); cursor: pointer; transition: all .15s; }
+.fmt input:checked + label { border-color: var(--accent); background: var(--accent-bg); color: var(--accent2); box-shadow: 0 0 0 3px var(--accent-ring); }
+.docs { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.docs:empty { display: none; }
+.doc { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; margin: 0; font-weight: 400; transition: border-color .15s, background .15s; }
+.doc:hover { border-color: var(--accent-soft); }
+.doc.on { border-color: var(--accent); background: var(--accent-bg); box-shadow: 0 0 0 3px var(--accent-ring); }
+.doc input { width: 16px; height: 16px; accent-color: var(--accent); }
+.doc .fn { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc a { flex: none; font-size: 13px; font-weight: 600; }
+.bp-box { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border-radius: 12px; background: #f7f9fb; border: 1px solid var(--line); }
+.bp-box .ic { flex: none; width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(120deg, var(--navy) 0%, var(--navy2) 100%); }
+.bp-box ul { margin: 6px 0 0; padding-left: 18px; }
+.bp-box li { margin-bottom: 4px; }
+.bp-box code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; padding: 1px 6px; border-radius: 5px; background: #e8eef3; color: var(--navy); }
+.actions.sticky-bar .spacer { flex: 1; }
+@media (max-width: 640px) {
+	.stepper .st .t small { display: none; }
+	.stepper .st { padding: 8px; gap: 6px; }
+}
 </style>
 </head>
 <body>
@@ -331,8 +355,8 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 			<h1><?= $h($L['title']) ?></h1>
 			<div class="sub">
 				<?php if ($propertyText !== ''): ?><span class="chip strong"><?= $h($propertyText) ?></span><?php endif; ?>
-				<?php if ($ctx && $ctx['saleId']): ?><span class="chip"><?= $h($L['saleDeal']) ?> <a href="/crm/deal/details/<?= (int)$ctx['saleId'] ?>/" target="_top">#<?= (int)$ctx['saleId'] ?></a></span><?php endif; ?>
 				<?php if ($ctx && $ctx['asId']): ?><span class="chip">After Sales დილი <a href="/crm/deal/details/<?= (int)$ctx['asId'] ?>/" target="_top">#<?= (int)$ctx['asId'] ?></a></span><?php endif; ?>
+				<?php if ($ctx && $ctx['saleId']): ?><span class="chip">გაყიდული დილი <a href="/crm/deal/details/<?= (int)$ctx['saleId'] ?>/" target="_top">#<?= (int)$ctx['saleId'] ?></a></span><?php endif; ?>
 			</div>
 		</div>
 	</div>
@@ -340,153 +364,157 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 <?php if ($error !== ''): ?>
 	<div class="alert err"><?= $h($error) ?></div>
 <?php else: ?>
-	<div id="formArea">
-		<div class="card">
-			<h2><span class="num">1</span> <?= $h(count($owners) > 1 ? $L['currentPlural'] : $L['current']) ?>
-				<?php if (count($owners) > 1): ?><span class="note">მონიშნეთ, ვინ იცვლება (შეიძლება ორივე)</span><?php endif; ?></h2>
-			<div class="owners <?= count($owners) > 1 ? 'multi' : '' ?>" id="owners"></div>
+	<div id="wizard">
+		<div class="stepper" id="stepper">
+			<div class="st" data-step="1"><span class="n">1</span><span class="t">ახალი კლიენტი<small>არჩევა და შენახვა</small></span></div>
+			<div class="st" data-step="2"><span class="n">2</span><span class="t">დოკუმენტი<small>გენერაცია და ჩამოტვირთვა</small></span></div>
+			<div class="st" data-step="3"><span class="n">3</span><span class="t">ბიზნეს-პროცესი<small>#<?= (int)OwnerChange::BP_TEMPLATE_ID ?> გაშვება</small></span></div>
 		</div>
 
-		<div class="card">
-			<h2><span class="num">2</span> <?= $h($L['new']) ?></h2>
-			<div class="seg" role="tablist">
-				<button type="button" class="on" data-mode="search">
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-					არსებული კონტაქტი
-				</button>
-				<button type="button" data-mode="new">
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-					ახალი კონტაქტი
-				</button>
-			</div>
-
-			<div id="searchPane">
-				<div class="search" id="searchBox">
-					<svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-					<input type="search" id="q" placeholder="სახელი, გვარი, ID, პირადი ნომერი, პასპორტი, ტელეფონი ან ელფოსტა" autocomplete="off">
-					<span class="spin"></span>
-				</div>
-				<div class="hint" style="margin-top:6px">მინიმუმ 2 სიმბოლო. თუ კონტაქტი არ არის, გადადით „ახალი კონტაქტი"-ზე.</div>
-				<div class="results" id="results"></div>
-			</div>
-
-			<div class="picked hidden" id="picked">
-				<div class="avatar" id="pickedAv"></div>
-				<div class="main">
-					<div class="nm" id="pickedName"></div>
-					<div class="hint" id="pickedMeta"></div>
-				</div>
-				<button type="button" class="btn ghost small" id="pickedChange">სხვა კონტაქტი</button>
-			</div>
-
-			<div id="cmpWrap" class="hidden">
-				<table class="cmp">
-					<thead><tr><th>ველი</th><th class="old" id="oldHead"><?= $h($L['current']) ?></th><th class="arrow"></th><th><?= $h($L['new']) ?></th></tr></thead>
-					<tbody id="cmpBody"></tbody>
-				</table>
-				<div class="hint" style="margin-top:8px"><span style="color:var(--red)">*</span> სავალდებულოა: სახელი, გვარი, ტელეფონი და პირადი ნომერი ან პასპორტი.
-					<span id="existingNote">არსებულ კონტაქტში შევსებული/შეცვლილი ველები განახლდება, ახალი ტელეფონი/ელფოსტა დაემატება (ძველი არ იშლება).</span></div>
-				<div class="dup hidden" id="dupBox"></div>
-			</div>
-		</div>
-
-		<div class="card">
-			<h2><span class="num">3</span> ცვლილების დეტალები</h2>
-			<div class="grid" style="max-width:360px">
-				<div class="field">
-					<label for="changeDateText">ცვლილების თარიღი <span class="req">*</span></label>
-					<div class="dfield">
-						<input type="text" class="dtext" id="changeDateText" inputmode="numeric" maxlength="10" placeholder="დდ/თთ/წწწწ" autocomplete="off" value="<?= date('d/m/Y') ?>">
-						<input type="date" class="dnat" id="changeDate" value="<?= date('Y-m-d') ?>" max="<?= date('Y-m-d') ?>" tabindex="-1" aria-hidden="true">
-						<button type="button" class="dbtn" tabindex="-1" title="კალენდარი"><?= $calendarIcon ?></button>
-					</div>
-				</div>
-			</div>
-			<div class="field">
-				<label for="comment">კომენტარი</label>
-				<textarea id="comment" maxlength="5000" placeholder="მაგ.: ხელშეკრულების ნომერი, ნოტარიუსი, დამატებითი ინფორმაცია"></textarea>
-			</div>
-			<div class="field">
-				<label>ფაილები <span class="hint">(ხელშეკრულება, პირადობის ასლი... მაქს. <?= OwnerChange::MAX_FILES ?>, თითო 25 MB-მდე)</span></label>
-				<div class="drop" id="drop">
-					<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-					<span>ჩააგდეთ ფაილები აქ ან <b>აირჩიეთ</b></span>
-				</div>
-				<input type="file" id="files" multiple class="hidden">
-				<div class="flist" id="flist"></div>
-			</div>
-			<?php if ($others): ?>
-			<div class="field" id="othersField">
-				<label>იგივე მესაკუთრის სხვა გაყიდული პროდუქტები <span class="hint">- მონიშნულებზეც შეიცვლება მესაკუთრე</span></label>
-				<div class="others" id="others"></div>
+		<!-- ============ ეტაპი 1 ============ -->
+		<div class="step" id="step1">
+			<?php if ($savedName !== ''): ?>
+			<div class="saved-banner">
+				<div class="main"><div class="hint">დილზე უკვე შენახულია ახალი კლიენტი</div><b><?= $h($savedName) ?></b></div>
+				<button type="button" class="btn ghost small" id="skipToDoc">დოკუმენტზე გადასვლა &rarr;</button>
 			</div>
 			<?php endif; ?>
-			<div class="notify">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-				<div><?php if ($notifyOn): ?>შეტყობინება (Bitrix + ელფოსტა) მიუვა: <b><?= $recipients ? $h(implode(', ', $recipients)) : '-' ?></b>.<?php endif; ?>
-					ინფორმაცია ჩაიწერება <?= $ctx && $ctx['saleId'] && $ctx['asId'] ? 'ორივე დილისა' : 'დილისა' ?> და ორივე კონტაქტის ისტორიაში (კომენტარი ფაილებით).</div>
+
+			<div class="card">
+				<h2><?= $h(count($owners) > 1 ? $L['currentPlural'] : $L['current']) ?><span class="note">კონტაქტები დილზე არ იცვლება</span></h2>
+				<?php if ($owners): ?>
+					<div class="owners" id="owners"></div>
+				<?php else: ?>
+					<div class="hint">დილზე კონტაქტი არ არის მიბმული.</div><div id="owners" class="hidden"></div>
+				<?php endif; ?>
+			</div>
+
+			<div class="card">
+				<h2><?= $h($L['new']) ?></h2>
+				<div class="seg" role="tablist">
+					<button type="button" class="on" data-mode="search">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+						არსებული კონტაქტი
+					</button>
+					<button type="button" data-mode="new">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+						ახალი კონტაქტი
+					</button>
+				</div>
+
+				<div id="searchPane">
+					<div class="search" id="searchBox">
+						<svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+						<input type="search" id="q" placeholder="სახელი, გვარი, ID, პირადი ნომერი, პასპორტი, ტელეფონი ან ელფოსტა" autocomplete="off">
+						<span class="spin"></span>
+					</div>
+					<div class="hint" style="margin-top:6px">მინიმუმ 2 სიმბოლო. თუ კონტაქტი არ არის, გადადით „ახალი კონტაქტი"-ზე.</div>
+					<div class="results" id="results"></div>
+				</div>
+
+				<div class="picked hidden" id="picked">
+					<div class="avatar" id="pickedAv"></div>
+					<div class="main">
+						<div class="nm" id="pickedName"></div>
+						<div class="hint" id="pickedMeta"></div>
+					</div>
+					<button type="button" class="btn ghost small" id="pickedChange">სხვა კონტაქტი</button>
+				</div>
+
+				<div id="cmpWrap" class="hidden">
+					<table class="cmp">
+						<thead><tr><th>ველი</th><th class="old" id="oldHead"><?= $h($L['current']) ?></th><th class="arrow"></th><th><?= $h($L['new']) ?></th></tr></thead>
+						<tbody id="cmpBody"></tbody>
+					</table>
+					<div class="hint" style="margin-top:8px"><span style="color:var(--red)">*</span> სავალდებულოა: სახელი, გვარი, ტელეფონი და პირადი ნომერი ან პასპორტი.
+						<span id="existingNote">აქ შეცვლილი მნიშვნელობები ინახება მხოლოდ დილის ველებში — თავად კონტაქტი არ იცვლება.</span></div>
+					<div class="dup hidden" id="dupBox"></div>
+				</div>
+			</div>
+		</div>
+
+		<!-- ============ ეტაპი 2 ============ -->
+		<div class="step hidden" id="step2">
+			<div class="card">
+				<div class="summary">
+					<div class="avatar new" id="sumAv"></div>
+					<div class="main"><div class="hint"><?= $h($L['new']) ?></div><div class="nm" id="sumName"></div><div class="hint" id="sumMeta"></div></div>
+					<button type="button" class="btn ghost small" data-go="1">შეცვლა</button>
+				</div>
+			</div>
+			<div class="card">
+				<h2>დოკუმენტის გენერაცია</h2>
+				<?php if (!$templates): ?>
+					<div class="alert warn" style="margin:0">შაბლონი ვერ მოიძებნა: Disk-ის ფაილი #<?= (int)OwnerChange::DOC_ID ?> არ არსებობს ან წაშლილია.</div>
+				<?php else: ?>
+					<div class="field">
+						<label>შაბლონი</label>
+						<div class="doc on" style="cursor:default">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;color:var(--accent)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+							<span class="fn"><?= $h($templates[0]['display_name']) ?></span>
+						</div>
+						<input type="hidden" id="tpl" value="<?= (int)$templates[0]['ID'] ?>">
+					</div>
+					<div class="field">
+						<label>ფორმატი</label>
+						<div class="fmt">
+							<div><input type="radio" name="fmt" id="fmtPdf" value="pdf" checked><label for="fmtPdf">PDF</label></div>
+							<div><input type="radio" name="fmt" id="fmtDocx" value="docx"><label for="fmtDocx">Word</label></div>
+						</div>
+					</div>
+					<button type="button" class="btn primary" id="genBtn">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+						გენერაცია და ჩამოტვირთვა
+					</button>
+					<div class="docs" id="docs"></div>
+					<div class="hint" id="docsHint" style="margin-top:10px">მონიშნული დოკუმენტი გადაეცემა ბიზნეს-პროცესს მე-3 ეტაპზე.</div>
+				<?php endif; ?>
+			</div>
+		</div>
+
+		<!-- ============ ეტაპი 3 ============ -->
+		<div class="step hidden" id="step3">
+			<div class="card">
+				<h2>ბიზნეს-პროცესის გაშვება</h2>
+				<div class="bp-box">
+					<div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 4 4v5.5"/><path d="m15.5 13 2.5 2.5 2.5-2.5"/></svg></div>
+					<div>
+						<b>ბიზნეს-პროცესი #<?= (int)OwnerChange::BP_TEMPLATE_ID ?></b> გაეშვება After Sales დილზე #<?= (int)$dealId ?>.
+						<ul>
+							<li>ახალი კლიენტი: <b id="bpName"></b></li>
+							<li>დოკუმენტი: <b id="bpDoc"></b> &rarr; პარამეტრი <code><?= $h(OwnerChange::BP_DOC_PARAM) ?></code></li>
+						</ul>
+					</div>
+				</div>
 			</div>
 		</div>
 
 		<div id="formMsg"></div>
 		<div class="actions sticky-bar">
-			<button type="button" class="btn primary" id="submitBtn">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-				<?= $h($L['submit']) ?>
-			</button>
-			<button type="button" class="btn ghost" id="cancelBtn">გაუქმება</button>
+			<button type="button" class="btn ghost hidden" id="backBtn">&larr; უკან</button>
+			<button type="button" class="btn primary" id="nextBtn"></button>
+			<span class="spacer"></span>
+			<button type="button" class="btn ghost" id="cancelBtn">დახურვა</button>
 		</div>
 	</div>
 	<div id="doneArea" class="hidden"></div>
 <?php endif; ?>
-
-<?php if ($history): ?>
-	<div class="card history-wrap" style="margin-top:16px">
-		<details class="hist">
-			<summary>წინა ცვლილებები (<?= count($history) ?>)</summary>
-			<ul>
-			<?php foreach ($history as $item):
-				$d = $item['DATA'];
-				$oldNames = implode(' / ', array_column($d['old'] ?? [], 'fullName'));
-				$newName = $d['new']['fullName'] ?? '';
-				?>
-				<li><div class="t"><?= $h($item['CREATED_AT']) ?> - <?= $h(OwnerChange::userName($item['INITIATOR'])) ?></div>
-					<?= $h($oldNames) ?> &rarr; <b><?= $h($newName) ?></b> (ცვლილების თარიღი: <?= $h($item['CHANGE_DATE']) ?>)
-					&middot; <a href="view.php?id=<?= (int)$item['ID'] ?>">დეტალურად</a></li>
-			<?php endforeach; ?>
-			</ul>
-		</details>
-	</div>
-<?php endif; ?>
+<div style="height:24px"></div>
 </div>
-
-<div class="modal hidden" id="confirmModal" role="dialog" aria-modal="true">
-	<div class="modal-box">
-		<div class="modal-head">დაადასტურეთ <?= $h($L['whoGen']) ?> ცვლილება</div>
-		<div class="modal-body" id="confirmBody"></div>
-		<div class="modal-foot">
-			<button type="button" class="btn ghost" id="confirmBack">უკან</button>
-			<button type="button" class="btn primary" id="confirmOk">დადასტურება</button>
-		</div>
-	</div>
-</div>
-
 <script>
 (function () {
 	'use strict';
 	var DEAL_ID = <?= (int)$dealId ?>;
 	var SESSID = <?= json_encode(bitrix_sessid()) ?>;
-	var OWNERS = <?= json_encode($jsOwners, JSON_UNESCAPED_UNICODE) ?>;
-	var OTHERS = <?= json_encode($others, JSON_UNESCAPED_UNICODE) ?>;
-	var FIELDS = <?= json_encode(OwnerChange::FIELDS, JSON_UNESCAPED_UNICODE) ?>;
-	var PROPERTY = <?= json_encode($propertyText, JSON_UNESCAPED_UNICODE) ?>;
-	var SALE_ID = <?= (int)($ctx['saleId'] ?? 0) ?>;
-	var AS_ID = <?= (int)($ctx['asId'] ?? 0) ?>;
-	var RECIPIENTS = <?= json_encode(array_values($recipients), JSON_UNESCAPED_UNICODE) ?>;
-	var MAX_FILES = <?= (int)OwnerChange::MAX_FILES ?>;
-	var MAX_SIZE = <?= (int)OwnerChange::MAX_FILE_SIZE ?>;
+	var OWNERS = <?= json_encode(array_map(function ($c) { return $c + ['primary' => false]; }, $owners), JSON_UNESCAPED_UNICODE) ?>;
+	var FIELDS = <?= json_encode($moduleReady ? OwnerChange::FIELDS : [], JSON_UNESCAPED_UNICODE) ?>;
 	var TODAY = <?= json_encode(date('Y-m-d')) ?>;
 	var L = <?= json_encode($L, JSON_UNESCAPED_UNICODE) ?>;
+	var TEMPLATES = <?= json_encode($tplJs, JSON_UNESCAPED_UNICODE) ?>;
+	var DOCS = <?= json_encode($docsJs, JSON_UNESCAPED_UNICODE) ?>;
+	var START_STEP = <?= (int)$startStep ?>;
+	var SAVED_NAME = <?= json_encode($savedName, JSON_UNESCAPED_UNICODE) ?>;
+	var SAVED_DATA = <?= json_encode((object)($state['data'] ?? []), JSON_UNESCAPED_UNICODE) ?>;
 
 	var $ = function (id) { return document.getElementById(id); };
 	function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -512,7 +540,7 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 	}
 	var cancelBtn = $('cancelBtn');
 	if (cancelBtn) cancelBtn.addEventListener('click', closeSlider);
-	if (!$('formArea')) return;
+	if (!$('wizard')) return;
 
 	// ---------------------------------------------------------------- თარიღები დდ/თთ/წწწწ
 	function isoToDmy(iso) { var p = (iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; }
@@ -566,13 +594,13 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 	});
 
 	// ---------------------------------------------------------------- 1. მიმდინარე მესაკუთრეები
-	var selectedOld = OWNERS.filter(function (o) { return OWNERS.length === 1 || o.primary; }).map(function (o) { return o.id; });
-	if (!selectedOld.length && OWNERS.length) selectedOld = [OWNERS[0].id];
+	// ძველი კლიენტი = დილის ყველა კონტაქტი (არჩევა აღარ საჭიროა - კონტაქტები არ იცვლება)
+	var selectedOld = OWNERS.map(function (o) { return o.id; });
 	var KV_ORDER = [['პირადი ნომერი / პასპ.', function (c) { return docText(c); }], ['ტელეფონი', function (c) { return (c.phones || []).join(', '); }],
 		['ელფოსტა', function (c) { return (c.emails || []).join(', '); }], ['დაბადების თარიღი', function (c) { return c.birthdate; }],
 		['იურიდიული მისამართი', function (c) { return c.legalAddress; }], ['ფაქტიური მისამართი', function (c) { return c.actualAddress; }]];
 	function renderOwners() {
-		var multi = OWNERS.length > 1;
+		var multi = false;
 		$('owners').innerHTML = OWNERS.map(function (o) {
 			var on = selectedOld.indexOf(o.id) !== -1;
 			var kv = KV_ORDER.map(function (r) {
@@ -588,17 +616,6 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 				+ '<div class="kv">' + kv + '</div></label>';
 		}).join('');
 	}
-	$('owners').addEventListener('change', function (e) {
-		if (e.target.type !== 'checkbox') return;
-		var id = parseInt(e.target.value, 10);
-		if (e.target.checked) { if (selectedOld.indexOf(id) === -1) selectedOld.push(id); }
-		else selectedOld = selectedOld.filter(function (x) { return x !== id; });
-		e.target.closest('.owner').classList.toggle('on', e.target.checked);
-		if (picked && selectedOld.indexOf(picked.id) !== -1) { unpick(); }
-		refreshCompare();
-		renderOthers();
-		renderResults(lastResults);
-	});
 	function selectedOwners() { return OWNERS.filter(function (o) { return selectedOld.indexOf(o.id) !== -1; }); }
 
 	// ---------------------------------------------------------------- 2. ახალი მესაკუთრე
@@ -815,61 +832,82 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 		pick(c);
 	});
 
-	// ---------------------------------------------------------------- 3. ფაილები
-	var files = [];
-	var drop = $('drop'), fileInput = $('files');
-	drop.addEventListener('click', function () { fileInput.click(); });
-	fileInput.addEventListener('change', function () { addFiles(fileInput.files); fileInput.value = ''; });
-	['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
-	['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
-	drop.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
-	function addFiles(list) {
-		Array.prototype.forEach.call(list, function (f) {
-			if (files.length >= MAX_FILES) { showMsg('err', 'მაქსიმუმ ' + MAX_FILES + ' ფაილი.'); return; }
-			if (f.size > MAX_SIZE) { showMsg('err', 'ფაილი „' + esc(f.name) + '" 25 MB-ზე დიდია.'); return; }
-			files.push(f);
-		});
-		renderFiles();
-	}
-	function renderFiles() {
-		$('flist').innerHTML = files.map(function (f, i) {
-			return '<div class="fitem"><span class="fn">' + esc(f.name) + '</span><span class="fs">' + Math.max(1, Math.round(f.size / 1024)) + ' KB</span>'
-				+ '<button type="button" data-rm="' + i + '" title="წაშლა">&times;</button></div>';
-		}).join('');
-	}
-	$('flist').addEventListener('click', function (e) {
-		var b = e.target.closest('[data-rm]');
-		if (!b) return;
-		files.splice(parseInt(b.getAttribute('data-rm'), 10), 1);
-		renderFiles();
-	});
 
-	// იგივე მესაკუთრის სხვა პროდუქტები
-	var extraChecked = {};
-	function renderOthers() {
-		var box = $('others');
-		if (!box) return;
-		var list = OTHERS.filter(function (d) { return d.contactIds.some(function (c) { return selectedOld.indexOf(c) !== -1; }); });
-		$('othersField').classList.toggle('hidden', !list.length);
-		box.innerHTML = list.map(function (d) {
-			return '<label><input type="checkbox" value="' + d.id + '"' + (extraChecked[d.id] ? ' checked' : '') + '>'
-				+ '<span><b>' + esc(d.label) + '</b> <span class="hint">- გაყიდული დილი #' + d.id + (d.asId ? ', After Sales #' + d.asId : '') + '</span></span></label>';
-		}).join('');
-	}
-	if ($('others')) {
-		$('others').addEventListener('change', function (e) { extraChecked[parseInt(e.target.value, 10)] = e.target.checked; });
-	}
-	function selectedExtras() {
-		var box = $('others');
-		if (!box) return [];
-		return Array.prototype.map.call(box.querySelectorAll('input:checked'), function (i) { return parseInt(i.value, 10); });
-	}
+	// ================================================================ ეტაპები
+	var step = 1;
+	var client = SAVED_DATA && SAVED_DATA.fullName ? SAVED_DATA : null;
+	var docs = DOCS.slice();
+	var chosenDoc = docs.length ? docs[docs.length - 1].fileId : 0;
+	var busy = false;
 
-	// ---------------------------------------------------------------- გაგზავნა
 	function showMsg(type, html) {
 		$('formMsg').innerHTML = html ? '<div class="alert ' + type + '">' + html + '</div>' : '';
 		if (html) $('formMsg').scrollIntoView({ behavior: 'smooth', block: 'center' });
 	}
+	var NEXT_TEXT = {
+		1: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> შენახვა და გაგრძელება',
+		2: 'გაგრძელება &rarr;',
+		3: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9z"/></svg> მოთხოვნის გაგზავნა'
+	};
+	function updateNext() {
+		var btn = $('nextBtn');
+		btn.innerHTML = NEXT_TEXT[step];
+		btn.disabled = busy || (step === 2 && !chosenDoc);
+	}
+	function goStep(n) {
+		if (n >= 2 && !client) n = 1;
+		if (n === 3 && !chosenDoc) n = 2;
+		step = n;
+		[1, 2, 3].forEach(function (i) { $('step' + i).classList.toggle('hidden', i !== n); });
+		Array.prototype.forEach.call(document.querySelectorAll('#stepper .st'), function (el) {
+			var i = parseInt(el.getAttribute('data-step'), 10);
+			el.classList.toggle('on', i === n);
+			el.classList.toggle('done', i < n);
+		});
+		$('backBtn').classList.toggle('hidden', n === 1);
+		if (n === 2) renderSummary();
+		if (n === 3) {
+			$('bpName').textContent = client ? client.fullName : '';
+			var d = docs.filter(function (x) { return x.fileId === chosenDoc; })[0];
+			$('bpDoc').textContent = d ? d.name : '';
+		}
+		updateNext();
+		showMsg('', '');
+		window.scrollTo(0, 0);
+	}
+	$('stepper').addEventListener('click', function (e) {
+		var st = e.target.closest('.st.done');
+		if (st) goStep(parseInt(st.getAttribute('data-step'), 10));
+	});
+	document.addEventListener('click', function (e) {
+		var g = e.target.closest ? e.target.closest('[data-go]') : null;
+		if (g) goStep(parseInt(g.getAttribute('data-go'), 10));
+	});
+	$('backBtn').addEventListener('click', function () { goStep(step - 1); });
+	var skip = $('skipToDoc');
+	if (skip) skip.addEventListener('click', function () {
+		if (!client) client = { fullName: SAVED_NAME };
+		goStep(2);
+	});
+	$('nextBtn').addEventListener('click', function () {
+		if (busy) return;
+		if (step === 1) saveClient();
+		else if (step === 2) goStep(3);
+		else startBp();
+	});
+	function setBusy(on, text) {
+		busy = on;
+		var btn = $('nextBtn');
+		if (on) { btn.disabled = true; btn.textContent = text || 'მიმდინარეობს...'; }
+		else updateNext();
+	}
+	function post(url, fd) {
+		fd.append('sessid', SESSID);
+		fd.append('dealId', DEAL_ID);
+		return fetch(url, { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); });
+	}
+
+	// ---------------------------------------------------------------- ეტაპი 1: შენახვა
 	function contactValues() {
 		var out = {};
 		Object.keys(FIELDS).forEach(function (k) { out[k] = fieldValue(k); });
@@ -885,7 +923,6 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 		if (el) el.classList.add('bad');
 	}
 	function validate() {
-		if (!selectedOld.length) return 'მონიშნეთ, ვინ იცვლება.';
 		if (mode === 'search' && !picked) return 'აირჩიეთ ' + L.new + ' (ძებნით) ან დაამატეთ ახალი კონტაქტი.';
 		var e = effective(contactValues());
 		var errs = [];
@@ -900,65 +937,21 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 			var iso = dmyToIsoStrict(bd);
 			if (!iso || iso > TODAY || iso < '1900-01-01') { markBad('birthdate'); return 'დაბადების თარიღი არასწორია (დდ/თთ/წწწწ).'; }
 		}
-		var cd = dmyToIsoStrict($('changeDateText').value);
-		if (!cd) { $('changeDateText').classList.add('bad'); return 'მიუთითეთ ცვლილების თარიღი (დდ/თთ/წწწწ).'; }
-		if (cd > TODAY) { $('changeDateText').classList.add('bad'); return 'ცვლილების თარიღი მომავალში ვერ იქნება.'; }
 		return '';
 	}
-	$('comment').addEventListener('input', function () { this.classList.remove('bad'); });
-
-	$('submitBtn').addEventListener('click', function () {
+	function saveClient() {
 		showMsg('', '');
 		var err = validate();
 		if (err) { showMsg('err', esc(err)); return; }
-		var e = effective(contactValues());
-		var olds = selectedOwners();
-		var extras = OTHERS.filter(function (d) { return selectedExtras().indexOf(d.id) !== -1; });
-		var deals = [];
-		if (SALE_ID) deals.push(L.saleDeal + ' #' + SALE_ID);
-		if (AS_ID) deals.push('After Sales დილი #' + AS_ID);
-		var html = '<div class="swap">'
-			+ '<div class="p old"><div class="l">ძველი</div><div class="n">' + esc(olds.map(function (o) { return o.fullName; }).join(' / ')) + '</div></div>'
-			+ '<div class="ar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m0 0-5-5m5 5-5 5"/></svg></div>'
-			+ '<div class="p new"><div class="l">ახალი' + (picked ? '' : ' (ახალი კონტაქტი)') + '</div><div class="n">' + esc((e.name + ' ' + e.lastName).trim()) + '</div>'
-			+ '<div class="hint">' + esc([docText(e), e.phone].filter(Boolean).join(' · ')) + '</div></div></div>'
-			+ '<ul class="mlist">'
-			+ '<li><b>' + esc(PROPERTY || 'პროდუქტი') + '</b>: ' + esc(deals.join(', ')) + '</li>'
-			+ extras.map(function (d) { return '<li><b>' + esc(d.label) + '</b>: გაყიდული დილი #' + d.id + (d.asId ? ', After Sales #' + d.asId : '') + '</li>'; }).join('')
-			+ '<li>ცვლილების თარიღი: ' + esc($('changeDateText').value) + '</li>'
-			+ (picked && changedFields().length ? '<li>არსებულ კონტაქტში განახლდება: ' + esc(changedFields().join(', ')) + '</li>' : '')
-			+ '<li>ფაილები: ' + (files.length ? files.length : 'არ არის') + '</li>'
-			+ (RECIPIENTS.length ? '<li>შეტყობინება მიუვა: ' + esc(RECIPIENTS.join(', ')) + '</li>' : '')
-			+ '</ul>'
-			+ '<div class="hint" style="margin-top:10px">ძველი კონტაქტი სისტემაში რჩება. ცვლილება ჩაიწერება დილების და კონტაქტების ისტორიაში.</div>';
-		$('confirmBody').innerHTML = html;
-		$('confirmModal').classList.remove('hidden');
-		$('confirmOk').focus();
-	});
-	$('confirmBack').addEventListener('click', function () { $('confirmModal').classList.add('hidden'); });
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') $('confirmModal').classList.add('hidden'); });
-
-	$('confirmOk').addEventListener('click', function () {
-		var btn = $('confirmOk');
-		btn.disabled = true;
-		btn.textContent = 'მიმდინარეობს...';
-		var fd = new FormData();
-		fd.append('action', 'submit');
-		fd.append('sessid', SESSID);
-		fd.append('dealId', DEAL_ID);
-		selectedOld.forEach(function (id) { fd.append('oldContactIds[]', id); });
-		fd.append('newContactId', picked ? picked.id : 0);
 		var v = contactValues();
+		var fd = new FormData();
+		fd.append('action', 'save_client');
+		fd.append('newContactId', picked ? picked.id : 0);
 		Object.keys(v).forEach(function (k) { fd.append('c_' + k, v[k]); });
-		fd.append('changeDate', $('changeDateText').value);
-		fd.append('comment', $('comment').value.trim());
-		selectedExtras().forEach(function (id) { fd.append('extraDeals[]', id); });
-		files.forEach(function (f) { fd.append('files[]', f, f.name); });
-		var reset = function () { btn.disabled = false; btn.textContent = 'დადასტურება'; $('confirmModal').classList.add('hidden'); };
-		fetch('/custom/ownerchange/api.php', { method: 'POST', body: fd, credentials: 'same-origin' })
-			.then(function (r) { return r.json(); })
+		setBusy(true, 'ინახება...');
+		post('/custom/ownerchange/api.php', fd)
 			.then(function (res) {
-				reset();
+				setBusy(false);
 				if (!res || !res.ok) {
 					var html = esc(res && res.error ? res.error : 'შეცდომა');
 					if (res && res.duplicate) {
@@ -970,39 +963,112 @@ input.bad { border-color: var(--red) !important; background: #fff6f6 !important;
 					if (ud) ud.addEventListener('click', function () { $('searchPane').classList.add('hidden'); pick(dupItems[0]); showMsg('', ''); });
 					return;
 				}
-				done(res);
+				var e = effective(v);
+				client = Object.assign({}, e, { fullName: res.fullName, id: res.contactId, created: res.created });
+				docs = []; chosenDoc = 0; renderDocs();
+				try { localStorage.setItem('ownerChange:done', String(Date.now())); } catch (x) {}
+				goStep(2);
+				showMsg('ok', 'ახალი კლიენტი შენახულია დილის ველებში' + (res.created ? ' (შეიქმნა ახალი კონტაქტი #' + res.contactId + ')' : '') + '.');
 			})
-			.catch(function () { reset(); showMsg('err', 'კავშირის შეცდომა - სცადეთ თავიდან.'); });
+			.catch(function () { setBusy(false); showMsg('err', 'კავშირის შეცდომა - სცადეთ თავიდან.'); });
+	}
+
+	// ---------------------------------------------------------------- ეტაპი 2: დოკუმენტი
+	function renderSummary() {
+		if (!client) return;
+		$('sumAv').textContent = initials(client.fullName);
+		$('sumName').textContent = client.fullName;
+		$('sumMeta').textContent = [docText(client), client.phone].filter(Boolean).join(' · ');
+	}
+	var tplSel = $('tpl');
+	function renderDocs() {
+		var box = $('docs');
+		if (!box) return;
+		box.innerHTML = docs.map(function (d) {
+			var on = d.fileId === chosenDoc;
+			return '<label class="doc' + (on ? ' on' : '') + '"><input type="radio" name="doc" value="' + d.fileId + '"' + (on ? ' checked' : '') + '>'
+				+ '<span class="fn">' + esc(d.name) + '</span><a href="' + esc(d.downloadUrl) + '">ჩამოტვირთვა</a></label>';
+		}).join('');
+	}
+	if ($('docs')) {
+		$('docs').addEventListener('change', function (e) {
+			if (e.target.name !== 'doc') return;
+			chosenDoc = parseInt(e.target.value, 10);
+			renderDocs();
+			updateNext();
+		});
+	}
+	function download(url) {
+		var a = document.createElement('a');
+		a.href = url;
+		a.style.display = 'none';
+		document.body.appendChild(a);
+		a.click();
+		setTimeout(function () { a.remove(); }, 1000);
+	}
+	var genBtn = $('genBtn');
+	if (genBtn) genBtn.addEventListener('click', function () {
+		if (!tplSel.value) { showMsg('err', 'აირჩიეთ შაბლონი.'); return; }
+		showMsg('', '');
+		var fd = new FormData();
+		fd.append('action', 'generate');
+		fd.append('docId', tplSel.value);
+		fd.append('type', document.querySelector('input[name="fmt"]:checked').value);
+		var label = genBtn.innerHTML;
+		genBtn.disabled = true;
+		genBtn.textContent = 'გენერირდება...';
+		post('/custom/ownerchange/docgen.php', fd)
+			.then(function (res) {
+				genBtn.disabled = false;
+				genBtn.innerHTML = label;
+				if (!res || !res.ok) { showMsg('err', esc(res && res.error ? res.error : 'შეცდომა')); return; }
+				docs.push({ fileId: res.fileId, name: res.name, downloadUrl: res.downloadUrl });
+				chosenDoc = res.fileId;
+				renderDocs();
+				updateNext();
+				download(res.downloadUrl);
+			})
+			.catch(function () { genBtn.disabled = false; genBtn.innerHTML = label; showMsg('err', 'კავშირის შეცდომა - სცადეთ თავიდან.'); });
 	});
 
+	// ---------------------------------------------------------------- ეტაპი 3: ბიზნეს-პროცესი
+	function startBp() {
+		showMsg('', '');
+		var fd = new FormData();
+		fd.append('action', 'start_bp');
+		fd.append('fileId', chosenDoc);
+		setBusy(true, 'იგზავნება...');
+		post('/custom/ownerchange/api.php', fd)
+			.then(function (res) {
+				setBusy(false);
+				if (!res || !res.ok) { showMsg('err', esc(res && res.error ? res.error : 'შეცდომა')); return; }
+				try { localStorage.setItem('ownerChange:done', String(Date.now())); } catch (x) {}
+				done(res);
+			})
+			.catch(function () { setBusy(false); showMsg('err', 'კავშირის შეცდომა - სცადეთ თავიდან.'); });
+	}
 	function done(res) {
-		try { localStorage.setItem('ownerChange:done', String(Date.now())); } catch (e) {}
-		try { if (window.top && window.top.BX) window.top.BX.onCustomEvent('OwnerChange:changed', [DEAL_ID]); } catch (e) {}
-		var lines = (res.deals || []).map(function (d) {
-			var parts = [];
-			if (d.saleId) parts.push(esc(L.saleDeal) + ' <a href="/crm/deal/details/' + d.saleId + '/" target="_top">#' + d.saleId + '</a>');
-			if (d.asId) parts.push('After Sales დილი <a href="/crm/deal/details/' + d.asId + '/" target="_top">#' + d.asId + '</a>');
-			return '<li><b>' + esc(d.property || 'პროდუქტი') + '</b>: ' + parts.join(', ') + '</li>';
-		}).join('');
-		var warn = (res.warnings || []).length ? '<div class="alert warn" style="text-align:left">' + res.warnings.map(esc).join('<br>') + '</div>' : '';
-		$('formArea').classList.add('hidden');
+		var d = docs.filter(function (x) { return x.fileId === chosenDoc; })[0];
+		$('wizard').classList.add('hidden');
 		var area = $('doneArea');
 		area.innerHTML = '<div class="card done">'
 			+ '<div class="ok-ic"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>'
-			+ '<h2>' + esc(L.done) + '</h2>'
-			+ '<div class="sub" style="margin-bottom:14px">' + esc(L.new) + ': <a href="/crm/contact/details/' + res.contactId + '/" target="_top"><b>' + esc(res.contactName) + '</b></a>'
-			+ (res.created ? ' (ახალი კონტაქტი #' + res.contactId + ')' : '') + '</div>'
-			+ '<div class="lines"><ul class="mlist">' + lines + '</ul></div>' + warn
-			+ '<div class="actions">' + (res.viewUrl ? '<a class="btn ghost" href="' + esc(res.viewUrl) + '">დეტალურად</a>' : '')
-			+ '<button type="button" class="btn primary" id="doneClose">დახურვა</button></div></div>';
+			+ '<h2>მოთხოვნა გაიგზავნა</h2>'
+			+ '<div class="lines"><ul class="mlist">'
+			+ '<li>ახალი კლიენტი: <b>' + esc(client ? client.fullName : '') + '</b></li>'
+			+ '<li>დოკუმენტი: <b>' + esc(d ? d.name : '') + '</b></li>'
+			+ '<li>ბიზნეს-პროცესი #' + <?= $moduleReady ? (int)OwnerChange::BP_TEMPLATE_ID : 0 ?> + (res.workflowId ? ' <span class="hint">(' + esc(res.workflowId) + ')</span>' : '') + '</li>'
+			+ '</ul></div>'
+			+ '<div class="actions"><button type="button" class="btn primary" id="doneClose">დახურვა</button></div></div>';
 		area.classList.remove('hidden');
 		$('doneClose').addEventListener('click', closeSlider);
 		window.scrollTo(0, 0);
 	}
 
 	renderOwners();
-	renderOthers();
-	setTimeout(function () { $('q').focus(); }, 50);
+	renderDocs();
+	goStep(START_STEP);
+	if (START_STEP === 1) setTimeout(function () { $('q').focus(); }, 50);
 })();
 </script>
 </body>

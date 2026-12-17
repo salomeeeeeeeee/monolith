@@ -74,6 +74,26 @@ class OwnerChange
 	const P_NUMBER = '__6KWOWZ';
 	const P_TYPE = '__X1GCRZ';
 
+	/**
+	 * კლიენტის ცვლილება (3 ეტაპი): ახალი კლიენტის მონაცემები After Sales დილის ველებში.
+	 * '' = ველი ჯერ არ არის (არ ინახება). კოდებს ავსებს Salome.
+	 */
+	const NEW_CLIENT_FIELDS = [
+		'fullName' => 'UF_CRM_1797500232', // სახელი და გვარი
+		'pid' => '',                       // პირადი ნომერი
+		'passport' => '',                  // პასპორტის ნომერი
+		'phone' => '',                     // ტელეფონი
+		'email' => '',                     // ელფოსტა
+		'birthdate' => '',                 // დაბადების თარიღი (date ველი)
+		'legalAddress' => '',              // იურიდიული მისამართი
+		'actualAddress' => '',             // ფაქტიური მისამართი
+	];
+	/** დოკუმენტის შაბლონი: Disk-ის ფაილი (b_disk_object.ID). მხოლოდ ეს ერთი ჩანს ეტაპ 2-ში. */
+	const DOC_ID = 4469;
+	/** ბიზნეს-პროცესი და მისი პარამეტრი (ტიპი: ფაილი), რომელშიც გადაეცემა დაგენერირებული დოკუმენტი */
+	const BP_TEMPLATE_ID = 113;
+	const BP_DOC_PARAM = 'ClientChangeDoc';
+
 	/** ფორმის ველები (ახალი მესაკუთრე) => წარწერა */
 	const FIELDS = [
 		'name' => 'სახელი',
@@ -248,11 +268,11 @@ class OwnerChange
 		{
 			return null;
 		}
-		$select = array_values(array_filter([
+		$select = array_values(array_unique(array_filter(array_merge([
 			'ID', 'TITLE', 'STAGE_ID', 'CATEGORY_ID', 'CONTACT_ID', 'COMPANY_ID', 'ASSIGNED_BY_ID',
 			self::F_AS_DEAL, self::F_SRC_DEAL, self::F_CALC_CLIENT,
 			self::UF_PROJECT, self::UF_BLOCK, self::UF_FLOOR, self::UF_NUMBER, self::UF_PROP_TYPE,
-		]));
+		], array_values(self::NEW_CLIENT_FIELDS)))));
 		$deal = \CCrmDeal::GetListEx([], ['ID' => (int)$dealId, 'CHECK_PERMISSIONS' => 'N'], false, false, $select)->Fetch();
 
 		return $deal ?: null;
@@ -654,6 +674,504 @@ class OwnerChange
 		}
 
 		return $out;
+	}
+
+	// ================================================================ client change: 3 ეტაპი (ველები -> დოკუმენტი -> BP 113)
+
+	/**
+	 * After Sales დილი -> მიმდინარე კლიენტ(ებ)ი, გაყიდული დილი, ბინა, უკვე შენახული ახალი კლიენტი.
+	 * კონტაქტები არ იცვლება - ეს მხოლოდ ფორმისთვისაა.
+	 */
+	public static function clientContext($dealId)
+	{
+		$ctx = ['error' => '', 'mode' => 'client', 'dealId' => 0, 'deal' => null, 'saleId' => 0, 'sale' => null, 'asId' => 0, 'as' => null,
+			'mainId' => 0, 'owners' => [], 'bindings' => [], 'property' => [], 'savedName' => ''];
+		$deal = self::loadDeal($dealId);
+		if (!$deal)
+		{
+			$ctx['error'] = 'დილი ვერ მოიძებნა.';
+
+			return $ctx;
+		}
+		if ((int)$deal['CATEGORY_ID'] !== self::AS_CATEGORY)
+		{
+			$ctx['error'] = 'კლიენტის ცვლილება შესაძლებელია მხოლოდ After Sales დილზე.';
+
+			return $ctx;
+		}
+		$ctx['deal'] = $ctx['as'] = $deal;
+		$ctx['dealId'] = $ctx['asId'] = $ctx['mainId'] = (int)$deal['ID'];
+		$saleId = self::dealIdFromValue($deal[self::F_SRC_DEAL] ?? null);
+		$sale = $saleId > 0 ? self::loadDeal($saleId) : null;
+		if ($sale)
+		{
+			$ctx['sale'] = $sale;
+			$ctx['saleId'] = (int)$sale['ID'];
+		}
+		$ctx['bindings'] = self::bindings($ctx['dealId']);
+		$ctx['owners'] = self::contactsData(array_column($ctx['bindings'], 'CONTACT_ID'));
+		$ctx['property'] = self::propertyInfo($deal);
+		if ($sale && ($ctx['property']['project'] === '' || $ctx['property']['number'] === ''))
+		{
+			$saleProp = self::propertyInfo($sale);
+			foreach (['project', 'type', 'block', 'floor', 'number'] as $k)
+			{
+				if ($ctx['property'][$k] === '')
+				{
+					$ctx['property'][$k] = $saleProp[$k];
+				}
+			}
+			if (!$ctx['property']['productIds'])
+			{
+				$ctx['property']['productIds'] = $saleProp['productIds'];
+			}
+		}
+		$nameCode = self::NEW_CLIENT_FIELDS['fullName'];
+		$ctx['savedName'] = $nameCode !== '' ? trim((string)($deal[$nameCode] ?? '')) : '';
+
+		return $ctx;
+	}
+
+	/** სესიაში: ახალი კლიენტი და დაგენერირებული დოკუმენტები ამ დილისთვის */
+	private static function &sessionSlot($dealId)
+	{
+		if (!isset($_SESSION['CLIENT_CHANGE']) || !is_array($_SESSION['CLIENT_CHANGE']))
+		{
+			$_SESSION['CLIENT_CHANGE'] = [];
+		}
+		$key = (int)$dealId;
+		if (!isset($_SESSION['CLIENT_CHANGE'][$key]))
+		{
+			$_SESSION['CLIENT_CHANGE'][$key] = ['contactId' => 0, 'data' => [], 'docs' => []];
+		}
+
+		return $_SESSION['CLIENT_CHANGE'][$key];
+	}
+
+	public static function sessionState($dealId)
+	{
+		return self::sessionSlot($dealId);
+	}
+
+	/**
+	 * ეტაპი 1: ახალი კლიენტის მონაცემები -> After Sales დილის ველებში (NEW_CLIENT_FIELDS).
+	 * დილის კონტაქტები არ იცვლება. ახალი კონტაქტი („ახალი კონტაქტი" რეჟიმში) იქმნება CRM-ში, დილზე არ ებმება.
+	 * @param array $input newContactId (0 = ახალი), contact (FIELDS)
+	 */
+	public static function saveNewClient($dealId, $userId, array $input)
+	{
+		$userId = (int)$userId;
+		$ctx = self::clientContext($dealId);
+		if ($ctx['error'] !== '')
+		{
+			return ['ok' => false, 'error' => $ctx['error']];
+		}
+		if (!self::canUse($userId, $ctx))
+		{
+			return ['ok' => false, 'error' => 'კლიენტის ცვლილების უფლება არ გაქვთ.'];
+		}
+
+		$newId = (int)($input['newContactId'] ?? 0);
+		$current = null;
+		if ($newId > 0)
+		{
+			if (in_array($newId, array_column($ctx['owners'], 'id'), true))
+			{
+				return ['ok' => false, 'error' => 'არჩეული კონტაქტი ამ დილის მიმდინარე კლიენტია.'];
+			}
+			$current = self::contactData($newId);
+			if (!$current)
+			{
+				return ['ok' => false, 'error' => 'არჩეული კონტაქტი #' . $newId . ' ვერ მოიძებნა.'];
+			}
+		}
+		$contact = self::inputContact((array)($input['contact'] ?? []));
+		$effective = $contact;
+		if ($current)
+		{
+			foreach (self::FIELDS as $k => $label)
+			{
+				if ($effective[$k] === '')
+				{
+					$effective[$k] = (string)$current[$k];
+				}
+			}
+		}
+		$error = self::validateContact($effective);
+		if ($error !== '')
+		{
+			return ['ok' => false, 'error' => $error];
+		}
+
+		// ახალი კონტაქტი: დუბლიკატის შემოწმება და შექმნა (დილზე არ ებმება)
+		$created = false;
+		if (!$current)
+		{
+			$dup = self::contactByDocument($contact['pid'], $contact['passport'], 0);
+			if ($dup)
+			{
+				$dupData = self::contactData($dup['id']);
+
+				return [
+					'ok' => false,
+					'error' => 'ამ ' . $dup['field'] . ' უკვე არსებობს კონტაქტი #' . $dup['id'] . ($dupData ? ' (' . $dupData['fullName'] . ')' : '') . ' - აირჩიეთ ის ძებნიდან.',
+					'duplicate' => $dupData,
+				];
+			}
+			$changes = [];
+			$newId = self::saveContact(0, $contact, (int)$ctx['deal']['ASSIGNED_BY_ID'] ?: $userId, $userId, $changes, $error);
+			if (!$newId)
+			{
+				return ['ok' => false, 'error' => $error];
+			}
+			$created = true;
+		}
+
+		// After Sales დილის ველები
+		$fullName = trim($effective['name'] . ' ' . $effective['lastName']);
+		$values = ['fullName' => $fullName] + $effective;
+		$fields = [];
+		foreach (self::NEW_CLIENT_FIELDS as $k => $code)
+		{
+			if ($code === '')
+			{
+				continue;
+			}
+			$v = (string)($values[$k] ?? '');
+			if ($k === 'birthdate' && $v !== '')
+			{
+				$ts = MakeTimeStamp($v, 'DD/MM/YYYY');
+				$v = $ts ? ConvertTimeStamp($ts, 'SHORT') : '';
+			}
+			$fields[$code] = $v;
+		}
+		if ($fields)
+		{
+			$entity = new \CCrmDeal(false);
+			if (!$entity->Update($ctx['dealId'], $fields, true, true, [
+				'CURRENT_USER' => $userId,
+				'DISABLE_USER_FIELD_CHECK' => true,
+				'DISABLE_REQUIRED_USER_FIELD_CHECK' => true,
+				'REGISTER_SONET_EVENT' => false,
+			]))
+			{
+				return ['ok' => false, 'error' => 'დილის ველები ვერ შეინახა: ' . ($entity->LAST_ERROR ?: 'შეცდომა')
+					. ($created ? ' (ახალი კონტაქტი #' . $newId . ' შეიქმნა)' : '')];
+			}
+		}
+
+		$slot = &self::sessionSlot($ctx['dealId']);
+		$slot['contactId'] = $newId;
+		$slot['data'] = ['fullName' => $fullName] + $effective + ['id' => $newId];
+		$slot['docs'] = [];
+
+		// თაიმლაინი: After Sales დილზე და ახალ კონტაქტზე
+		try
+		{
+			$lines = ['[B]კლიენტის ცვლილება - ახალი კლიენტი შენახულია[/B] (კონტაქტები ჯერ არ შეცვლილა)'];
+			$lines[] = 'ახალი კლიენტი: [URL=/crm/contact/details/' . $newId . '/]' . $fullName . '[/URL]' . ($created ? ' (ახალი კონტაქტი)' : '');
+			$lines[] = 'პირადი ნომერი / პასპორტი: ' . self::documentText($effective);
+			$lines[] = 'ტელეფონი: ' . ($effective['phone'] !== '' ? $effective['phone'] : '-');
+			$lines[] = 'შეინახა: ' . self::userName($userId);
+			\Bitrix\Crm\Timeline\CommentEntry::create([
+				'TEXT' => implode("\n", $lines),
+				'AUTHOR_ID' => $userId ?: 1,
+				'BINDINGS' => [
+					['ENTITY_TYPE_ID' => \CCrmOwnerType::Deal, 'ENTITY_ID' => $ctx['dealId']],
+					['ENTITY_TYPE_ID' => \CCrmOwnerType::Contact, 'ENTITY_ID' => $newId],
+				],
+			]);
+		}
+		catch (\Throwable $e)
+		{
+			self::log('client change comment for deal ' . $ctx['dealId'] . ' failed: ' . $e->getMessage());
+		}
+		// მოლოდინში ჩანაწერი: BP 113 აქედან იღებს ახალ კლიენტს (finalizeClientChange)
+		$slot['pendingId'] = self::savePending($ctx, $userId, $newId, $effective, $created);
+		self::log('client change: deal ' . $ctx['dealId'] . ' new client ' . $newId . ($created ? ' (created)' : '') . ' saved by ' . $userId . ', pending record ' . $slot['pendingId']);
+
+		return ['ok' => true, 'contactId' => $newId, 'fullName' => $fullName, 'created' => $created];
+	}
+
+	/**
+	 * ეტაპი 2: შაბლონი - მხოლოდ Disk-ის ფაილი DOC_ID (საქაღალდის მიუხედავად).
+	 * სახელი თუ „SALE$ენა$პროექტი$ტიპი$სახელი" ფორმატშია, ნაჩვენებია მხოლოდ ბოლო ნაწილი.
+	 * @return array [['ID', 'FILE_ID', 'display_name', 'filter_langs'], ...] (ცარიელი, თუ ფაილი ვერ მოიძებნა)
+	 */
+	public static function docTemplates(array $ctx = [])
+	{
+		if (!function_exists('cc_parseDocMeta'))
+		{
+			require_once Application::getDocumentRoot() . '/custom/ownerchange/lib_docgen.php';
+		}
+		$row = Application::getConnection()->query('SELECT ID, NAME, FILE_ID FROM b_disk_object WHERE ID = ' . (int)self::DOC_ID)->fetch();
+		if (!$row || (int)$row['FILE_ID'] <= 0)
+		{
+			return [];
+		}
+		$meta = cc_parseDocMeta((string)$row['NAME']) ?: ['display_name' => (string)$row['NAME'], 'filter_langs' => []];
+		$meta['ID'] = (int)$row['ID'];
+		$meta['FILE_ID'] = (int)$row['FILE_ID'];
+		$meta['display_name'] = preg_replace('/\.docx?$/iu', '', (string)$meta['display_name']);
+
+		return [$meta];
+	}
+
+	/** ეტაპი 2: დაგენერირებული ფაილი (b_file ID) ამ დილის სესიაში */
+	public static function rememberDoc($dealId, $fileId, $name)
+	{
+		$slot = &self::sessionSlot($dealId);
+		$slot['docs'][(int)$fileId] = (string)$name;
+		$slot['lastDoc'] = (int)$fileId;
+	}
+
+	public static function docAllowed($dealId, $fileId)
+	{
+		$slot = self::sessionSlot($dealId);
+
+		return (int)$fileId > 0 && isset($slot['docs'][(int)$fileId]);
+	}
+
+	/** ეტაპი 3: BP 113 After Sales დილზე, პარამეტრი BP_DOC_PARAM = დოკუმენტის ფაილი */
+	public static function startClientWorkflow($dealId, $userId, $fileId)
+	{
+		$ctx = self::clientContext($dealId);
+		if ($ctx['error'] !== '')
+		{
+			return ['ok' => false, 'error' => $ctx['error']];
+		}
+		if (!self::canUse($userId, $ctx))
+		{
+			return ['ok' => false, 'error' => 'უფლება არ გაქვთ.'];
+		}
+		if (!self::docAllowed($ctx['dealId'], $fileId))
+		{
+			return ['ok' => false, 'error' => 'ჯერ დააგენერირეთ დოკუმენტი (ეტაპი 2).'];
+		}
+		if (!Loader::includeModule('bizproc'))
+		{
+			return ['ok' => false, 'error' => 'ბიზნეს-პროცესების მოდული არ არის ჩართული.'];
+		}
+		$errors = [];
+		$wfId = \CBPDocument::StartWorkflow(
+			self::BP_TEMPLATE_ID,
+			['crm', 'CCrmDocumentDeal', 'DEAL_' . $ctx['dealId']],
+			[self::BP_DOC_PARAM => (int)$fileId, \CBPDocument::PARAM_TAGRET_USER => 'user_' . (int)$userId],
+			$errors
+		);
+		if (!$wfId)
+		{
+			$msgs = [];
+			foreach ((array)$errors as $e)
+			{
+				$msgs[] = is_array($e) ? ($e['message'] ?? json_encode($e, JSON_UNESCAPED_UNICODE)) : (string)$e;
+			}
+			self::log('client change BP ' . self::BP_TEMPLATE_ID . ' for deal ' . $ctx['dealId'] . ' failed: ' . implode('; ', $msgs));
+
+			return ['ok' => false, 'error' => 'ბიზნეს-პროცესი ვერ გაეშვა: ' . ($msgs ? implode('; ', $msgs) : 'უცნობი შეცდომა')];
+		}
+		$pending = self::pendingRecord($ctx['dealId']);
+		if ($pending)
+		{
+			$fileArr = \CFile::MakeFileArray((int)$fileId);
+			$props = ['WORKFLOW_ID' => (string)$wfId];
+			if ($fileArr)
+			{
+				$info = \CFile::GetFileArray((int)$fileId);
+				$fileArr['name'] = $info['ORIGINAL_NAME'] ?? $fileArr['name'];
+				$fileArr['MODULE_ID'] = 'iblock';
+				$props['FILES'] = ['n0' => ['VALUE' => $fileArr, 'DESCRIPTION' => '']];
+			}
+			self::setProps($pending['ID'], $props);
+		}
+		self::log('client change BP ' . self::BP_TEMPLATE_ID . ' started on deal ' . $ctx['dealId'] . ' by ' . (int)$userId . ', file ' . (int)$fileId . ', wf ' . $wfId);
+
+		return ['ok' => true, 'workflowId' => (string)$wfId];
+	}
+
+	// ================================================================ client change: მოლოდინში ჩანაწერი + დასრულება (BP 113)
+
+	/** ბოლო „მოლოდინში" ჩანაწერი (სია owner_changes) ამ After Sales დილისთვის, ან null */
+	public static function pendingRecord($dealId)
+	{
+		$iblockId = self::iblockId();
+		if (!$iblockId || (int)$dealId <= 0)
+		{
+			return null;
+		}
+		$res = \CIBlockElement::GetList(['ID' => 'DESC'], ['IBLOCK_ID' => $iblockId, 'CHECK_PERMISSIONS' => 'N', 'PROPERTY_AS_DEAL_ID' => (int)$dealId],
+			false, ['nTopCount' => 10], ['ID', 'IBLOCK_ID', 'NAME', 'DATE_CREATE']);
+		while ($ob = $res->GetNextElement())
+		{
+			$item = self::itemFromElement($ob);
+			if (($item['DATA']['status'] ?? '') === 'pending')
+			{
+				return $item;
+			}
+		}
+
+		return null;
+	}
+
+	/** ეტაპი 1: ახალი კლიენტის მონაცემები -> „მოლოდინში" ჩანაწერი (ძველი მოლოდინში ჩანაწერი იცვლება) */
+	private static function savePending(array $ctx, $userId, $newId, array $input, $created)
+	{
+		if (!self::iblockId())
+		{
+			return 0;
+		}
+		$newData = self::contactData($newId);
+		$data = ['status' => 'pending', 'mode' => 'client', 'contactId' => (int)$newId, 'input' => $input, 'created' => (bool)$created, 'new' => $newData];
+		$props = [
+			'DEAL' => $ctx['dealId'],
+			'DEAL_ID' => $ctx['saleId'],
+			'AS_DEAL_ID' => $ctx['dealId'],
+			'OLD_CONTACT_IDS' => implode(',', array_column($ctx['owners'], 'id')),
+			'NEW_CONTACT_ID' => (int)$newId,
+			'NEW_OWNER' => self::ownerText($newData),
+			'PROPERTY' => self::propertyText($ctx['property']),
+			'INITIATOR' => (int)$userId,
+			'CREATED_AT' => \ConvertTimeStamp(time(), 'FULL'),
+			'DATA_JSON' => json_encode($data, JSON_UNESCAPED_UNICODE),
+		];
+		$name = mb_substr('კლიენტის ცვლილება (მოლოდინში) - დილი #' . $ctx['dealId'] . ' -> ' . trim($input['name'] . ' ' . $input['lastName']), 0, 250);
+		$pending = self::pendingRecord($ctx['dealId']);
+		$el = new \CIBlockElement();
+		self::$internalWrite = true;
+		if ($pending)
+		{
+			$el->Update($pending['ID'], ['NAME' => $name, 'MODIFIED_BY' => (int)$userId]);
+			\CIBlockElement::SetPropertyValuesEx($pending['ID'], self::iblockId(), $props);
+			$id = (int)$pending['ID'];
+		}
+		else
+		{
+			$id = (int)$el->Add([
+				'IBLOCK_ID' => self::iblockId(),
+				'NAME' => $name,
+				'ACTIVE' => 'Y',
+				'CREATED_BY' => (int)$userId,
+				'MODIFIED_BY' => (int)$userId,
+				'PROPERTY_VALUES' => $props,
+			], false, false);
+		}
+		self::$internalWrite = false;
+		if (!$id)
+		{
+			self::log('client change pending record for deal ' . $ctx['dealId'] . ' failed: ' . $el->LAST_ERROR);
+		}
+
+		return $id;
+	}
+
+	/**
+	 * ბიზნეს-პროცესიდან (BP 113, „PHP კოდი" ბლოკი, დადასტურების შემდეგ):
+	 * კლიენტის ცვლილების შესრულება „მოლოდინში" ჩანაწერის მიხედვით.
+	 *  1. ახალი კლიენტის კონტაქტი: ეტაპ 1-ში შეყვანილი მონაცემები იწერება კონტაქტში (ცარიელი არაფერს შლის, ტელეფონი/ელფოსტა ემატება).
+	 *  2. After Sales და გაყიდული დილი: ძველი კონტაქტ(ებ)ი -> ახალი (ერთ ტრანზაქციაში), პროდუქტის OWNER_PERSONAL_CONTACT.
+	 *  3. ჩანაწერი -> „შესრულებულია" (ძველი/ახალი კლიენტის მონაცემები ცვლილების მომენტისთვის), თაიმლაინის კომენტარი.
+	 * @return array ['ok' => bool, 'error' => '', 'contactId', 'elementId']
+	 */
+	public static function finalizeClientChange($dealId, $userId = 1)
+	{
+		$dealId = (int)$dealId;
+		$userId = (int)$userId ?: 1;
+		$pending = self::pendingRecord($dealId);
+		if (!$pending)
+		{
+			return ['ok' => false, 'error' => 'დილზე #' . $dealId . ' კლიენტის ცვლილების მოლოდინში ჩანაწერი ვერ მოიძებნა.'];
+		}
+		$d = $pending['DATA'];
+		$newId = (int)($d['contactId'] ?? 0);
+		$input = (array)($d['input'] ?? []);
+		$ctx = self::context($dealId);
+		if ($ctx['error'] !== '')
+		{
+			return ['ok' => false, 'error' => $ctx['error']];
+		}
+		$oldIds = array_values(array_diff(array_column($ctx['owners'], 'id'), [$newId]));
+		if ($newId <= 0 || !self::contactData($newId))
+		{
+			return ['ok' => false, 'error' => 'ახალი კლიენტის კონტაქტი #' . $newId . ' ვერ მოიძებნა.'];
+		}
+		if (!$oldIds)
+		{
+			return ['ok' => false, 'error' => 'დილზე შესაცვლელი კლიენტი არ არის (ახალი კლიენტი უკვე მიბმულია?).'];
+		}
+		$oldData = self::contactsData($oldIds);
+
+		// 1. კონტაქტის მონაცემები
+		$contact = [];
+		foreach (array_keys(self::FIELDS) as $k)
+		{
+			$contact[$k] = (string)($input[$k] ?? '');
+		}
+		$contactChanges = [];
+		$error = '';
+		if (!self::saveContact($newId, $contact, 0, $userId, $contactChanges, $error))
+		{
+			return ['ok' => false, 'error' => $error];
+		}
+
+		// 2. დილები + პროდუქტი
+		try
+		{
+			$applied = self::applyToDeal($ctx, $oldIds, $newId, $userId);
+		}
+		catch (\Throwable $e)
+		{
+			self::log('client change finalize deal ' . $dealId . ' failed: ' . $e->getMessage());
+
+			return ['ok' => false, 'error' => 'კლიენტი ვერ შეიცვალა: ' . $e->getMessage()];
+		}
+
+		// 3. ჩანაწერი -> შესრულებულია
+		$newData = self::contactData($newId);
+		$changeDate = date('d/m/Y');
+		$data = [
+			'status' => 'done',
+			'mode' => 'client',
+			'contactId' => $newId,
+			'input' => $input,
+			'old' => $oldData,
+			'new' => $newData,
+			'created' => !empty($d['created']),
+			'contactChanges' => $contactChanges,
+			'property' => $ctx['property'],
+			'applied' => $applied,
+		];
+		$names = implode(' / ', array_column($oldData, 'fullName'));
+		self::$internalWrite = true;
+		(new \CIBlockElement())->Update($pending['ID'], [
+			'NAME' => mb_substr('კლიენტის ცვლილება - დილი #' . $ctx['mainId'] . ' - ' . $names . ' -> ' . $newData['fullName'], 0, 250),
+			'MODIFIED_BY' => $userId,
+		]);
+		\CIBlockElement::SetPropertyValuesEx($pending['ID'], self::iblockId(), [
+			'DEAL' => $ctx['mainId'],
+			'DEAL_ID' => $ctx['saleId'],
+			'AS_DEAL_ID' => $ctx['asId'],
+			'OLD_CONTACT_IDS' => implode(',', $oldIds),
+			'NEW_CONTACT_ID' => $newId,
+			'OLD_OWNER' => implode("\n\n", array_map([self::class, 'ownerText'], $oldData)),
+			'NEW_OWNER' => self::ownerText($newData),
+			'PROPERTY' => self::propertyText($ctx['property']),
+			'CHANGE_DATE' => $changeDate,
+			'DATA_JSON' => json_encode($data, JSON_UNESCAPED_UNICODE),
+		]);
+		self::$internalWrite = false;
+
+		$base = [
+			'userId' => $userId,
+			'changeDate' => $changeDate,
+			'comment' => 'დადასტურებულია ბიზნეს-პროცესით #' . self::BP_TEMPLATE_ID,
+			'newData' => $newData,
+			'created' => !empty($d['created']),
+			'contactChanges' => $contactChanges,
+		];
+		self::addComment($ctx, $oldData, $base, $applied, (int)$pending['ID'], []);
+		self::log('client change finalized: deal ' . $dealId . ' (sale ' . $ctx['saleId'] . '): ' . implode(',', $oldIds) . ' -> ' . $newId . ', record ' . $pending['ID']);
+
+		return ['ok' => true, 'error' => '', 'contactId' => $newId, 'elementId' => (int)$pending['ID']];
 	}
 
 	// ================================================================ change
@@ -1570,7 +2088,13 @@ class OwnerChange
 		$res = \CIBlockElement::GetList(['ID' => 'DESC'], ['IBLOCK_ID' => $iblockId, 'CHECK_PERMISSIONS' => 'N', $or], false, false, ['ID', 'IBLOCK_ID', 'NAME', 'DATE_CREATE']);
 		while ($ob = $res->GetNextElement())
 		{
-			$out[] = self::itemFromElement($ob);
+			$item = self::itemFromElement($ob);
+			// კლიენტის ცვლილება, რომელიც ჯერ BP-ში არ დადასტურებულა - ისტორიაში არ ჩანს
+			if (($item['DATA']['status'] ?? '') === 'pending')
+			{
+				continue;
+			}
+			$out[] = $item;
 		}
 
 		return $out;
