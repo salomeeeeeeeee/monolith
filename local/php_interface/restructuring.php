@@ -51,6 +51,9 @@ class Restructuring
 	 *  სია 22: ველი „გადახდილი (რესტრუქტურიზაცია)" („კი" სტრიქონზე, რომელიც გრაფიკში რესტრუქტურიზაციისას
 	 *  გადახდილი თანხის გამო დარჩა ან ჩაჯდა) */
 	const F21_RESTRUCT = 'RESTRUCT';
+	/** სია 21: After Sales დილი (CRM-ის ბმა) - კალკულაციები After Sales დილის ჩანართშიც („განვადების ისტორია") ჩანს;
+	 *  DEAL (გაყიდული დილი) უცვლელია, მას იყენებს ყველა დანარჩენი */
+	const F21_AS_DEAL = 'AS_DEAL';
 	const F22_PAID = 'RESTRUCT_PAID';
 	const YES = 'კი';
 	/** სია 21-ის DASTURI - იგივე მნიშვნელობები, რასაც კალკულატორის BP 22 წერს */
@@ -536,6 +539,7 @@ class Restructuring
 			'document' => calcBuildScheduleHtml($display, $price),
 			'SELECTID_GRAPH' => self::GRAPH_LABEL,
 			self::F21_RESTRUCT => self::YES,
+			self::F21_AS_DEAL => (int)$ctx['asId'] > 0 ? (int)$ctx['asId'] : false,
 			'planType' => self::PLAN_TYPE_LABEL,
 			'AUTHOR' => $userId,
 			'DASTURI' => self::ST_PENDING,
@@ -643,7 +647,7 @@ class Restructuring
 			. self::priceText($p['change'], $p['dealPriceBefore'], "\n")
 			. "\nახალი გრაფიკი: " . self::newRowsText($p['newRows'])
 			. "\nშემდეგი ნაბიჯი: ხელშეკრულების ცვლილების დოკუმენტი, ხელმოწერილი დოკუმენტების ატვირთვა და დასადასტურებლად გაგზავნა (ღილაკი „რესტრუქტურიზაცია\")."
-			. "\n" . self::graphUrl($id), $userId);
+			. "\n" . self::graphLinkBb($id), $userId);
 		self::log("restructuring calc $id saved for deal $saleId (as {$ctx['asId']}) by $userId, change {$p['change']}");
 
 		return [
@@ -771,6 +775,30 @@ class Restructuring
 		return $lines ? "დოკუმენტები:\n" . implode("\n", $lines) : 'დოკუმენტები: -';
 	}
 
+	/** ტაიმლაინის კომენტარისთვის (BBCode): ფაილის სახელი თვითონ არის ბმული, გრძელი მისამართის გარეშე */
+	private static function docLinksBb(array $links)
+	{
+		$lines = [];
+		foreach ($links as $l)
+		{
+			$lines[] = '- [URL=' . $l['url'] . ']' . self::bbText($l['file']) . '[/URL]';
+		}
+
+		return $lines ? "დოკუმენტები:\n" . implode("\n", $lines) : 'დოკუმენტები: -';
+	}
+
+	/** ტაიმლაინის კომენტარისთვის (BBCode): „გრაფიკი #ID" - ბმული გრაფიკის გვერდზე */
+	private static function graphLinkBb($elementId)
+	{
+		return '[URL=' . self::graphUrl($elementId) . ']გრაფიკი #' . (int)$elementId . '[/URL]';
+	}
+
+	/** ფაილის სახელში [ ] BBCode-ს არ უნდა დაარღვიოს */
+	private static function bbText($text)
+	{
+		return str_replace(['[', ']'], ['(', ')'], (string)$text);
+	}
+
 	/**
 	 * II ეტაპი - „დასადასტურებლად გაგზავნა": ხელმოწერილი დოკუმენტები + ჩანაწერი სია 21-ში + დასტურის BP.
 	 * @param array $in იხ. prepare
@@ -856,8 +884,8 @@ class Restructuring
 			. self::priceText($change, $p['dealPriceBefore'], "\n")
 			. "\nახალი გრაფიკი: " . self::newRowsText($newRows)
 			. ($comment !== '' ? "\nკომენტარი: " . $comment : '')
-			. "\n" . self::docLinksText($links)
-			. "\n" . self::graphUrl($id), $userId);
+			. "\n" . self::docLinksBb($links)
+			. "\n" . self::graphLinkBb($id), $userId);
 		self::log("restructuring $id sent for deal $saleId (as {$ctx['asId']}) by $userId, wf $wfId, change $change, docs " . count($links));
 
 		return ['status' => 200, 'TEXT' => 'რესტრუქტურიზაცია გაიგზავნა დასადასტურებლად', 'elementId' => $id];
@@ -1017,7 +1045,7 @@ class Restructuring
 				. "\nდაადასტურა: " . $by
 				. ($comment !== '' ? "\nკომენტარი: " . $comment : '')
 				. "\nგრაფიკი შეიცვალა: " . $summary
-				. "\n" . self::graphUrl($elementId), $userId ?: 1);
+				. "\n" . self::graphLinkBb($elementId), $userId ?: 1);
 			self::log("restructuring $elementId approved by $userId: $summary");
 		}
 		catch (\Throwable $e)
@@ -1025,7 +1053,7 @@ class Restructuring
 			\CIBlockElement::SetPropertyValuesEx($elementId, self::CALC_IBLOCK, self::decisionProps(self::ST_FAILED, $userId));
 			$result = 'რესტრუქტურიზაცია #' . $elementId . ' დადასტურდა, მაგრამ გრაფიკი ვერ შეიცვალა: ' . $e->getMessage();
 			self::comment($dealIds, 'რესტრუქტურიზაციის გრაფიკი #' . $elementId . ' დადასტურდა (' . $by . '), მაგრამ გრაფიკი ვერ შეიცვალა: '
-				. $e->getMessage() . "\n" . self::graphUrl($elementId), $userId ?: 1);
+				. $e->getMessage() . "\n" . self::graphLinkBb($elementId), $userId ?: 1);
 			self::log("restructuring $elementId approve FAILED: " . $e->getMessage());
 		}
 
@@ -1048,7 +1076,7 @@ class Restructuring
 			'რესტრუქტურიზაციის გრაფიკი #' . $elementId . ' უარყოფილია.'
 			. "\nუარყო: " . self::userName($userId)
 			. ($comment !== '' ? "\nკომენტარი: " . $comment : '')
-			. "\n" . self::graphUrl($elementId), $userId ?: 1);
+			. "\n" . self::graphLinkBb($elementId), $userId ?: 1);
 		self::log("restructuring $elementId rejected by $userId");
 
 		return 'რესტრუქტურიზაცია #' . $elementId . ' უარყოფილია.' . ($comment !== '' ? "\nკომენტარი: " . $comment : '')
@@ -1890,6 +1918,38 @@ class Restructuring
 		return $id;
 	}
 
+	/** სია 21-ის ველი F21_AS_DEAL („After Sales დილი", CRM-ის ბმა დილზე, უპრეფიქსო ID - როგორც DEAL); აბრუნებს ID-ს */
+	public static function ensureAsDealField()
+	{
+		if (!Loader::includeModule('iblock'))
+		{
+			return 0;
+		}
+		$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => self::F21_AS_DEAL])->Fetch();
+		if ($exists)
+		{
+			return (int)$exists['ID'];
+		}
+		$prop = new \CIBlockProperty();
+		$id = (int)$prop->Add([
+			'IBLOCK_ID' => self::CALC_IBLOCK,
+			'NAME' => 'After Sales დილი',
+			'CODE' => self::F21_AS_DEAL,
+			'PROPERTY_TYPE' => 'S',
+			'USER_TYPE' => 'ECrm',
+			'USER_TYPE_SETTINGS' => ['DEAL' => 'Y', 'VISIBLE' => 'Y', 'LEAD' => 'N', 'CONTACT' => 'N', 'COMPANY' => 'N'],
+			'MULTIPLE' => 'N',
+			'ACTIVE' => 'Y',
+			'SORT' => 305,
+		]);
+		if (!$id)
+		{
+			self::log('ensureAsDealField failed: ' . $prop->LAST_ERROR);
+		}
+
+		return $id;
+	}
+
 	// ================================================================ helpers
 
 	/** სია 22-ის PLAN_TYPE-ის ქართული წარწერა („პირველადი შენატანი" -> „პირველადი გადახდა"); სხვა უცვლელად */
@@ -2105,8 +2165,9 @@ class Restructuring
 		}
 		try
 		{
+			// რესტრუქტურიზაციის ყველა კომენტარი ავტომატურია - ჩანს, რომ ადამიანს არ დაუწერია
 			\Bitrix\Crm\Timeline\CommentEntry::create([
-				'TEXT' => $text,
+				'TEXT' => "[B]სისტემური კომენტარი[/B]\n" . $text,
 				'AUTHOR_ID' => (int)$authorId ?: 1,
 				'BINDINGS' => $bindings,
 			]);
