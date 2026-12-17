@@ -42,6 +42,28 @@ function getCompanyInfo($companyId) {
     return $arContact;
 }
 
+/**
+ * ჩამოსატვირთი ფაილის სახელი „document.pdf"-ის ნაცვლად: „შაბლონის სახელი - N<ქონების ნომერი> - <კლიენტი>.pdf",
+ * მაგ. „ხელშეკრულების ცვლილება - N12 - გიორგი ბერიძე.pdf". ცარიელი ნაწილი გამოტოვდება; ფაილის სახელში
+ * აკრძალული სიმბოლოები (\ / : * ? " < > |) ჰარით იცვლება.
+ */
+function docDownloadName($templateName, $deal, $contacts, $company, $ext) {
+    $parts = array();
+    $base = trim(preg_replace('/\.(docx?|pdf)$/iu', '', (string)$templateName));
+    if ($base !== '') $parts[] = $base;
+    $num = $deal['UF_CRM_1779277613798'] ?? '';
+    $num = trim(is_array($num) ? implode(', ', $num) : (string)$num);
+    if ($num !== '') $parts[] = 'N' . $num;
+    $client = '';
+    if (!empty($contacts[0])) $client = trim(($contacts[0]['NAME'] ?? '') . ' ' . ($contacts[0]['LAST_NAME'] ?? ''));
+    if ($client === '' && !empty($company['TITLE'])) $client = trim((string)$company['TITLE']);
+    if ($client !== '') $parts[] = $client;
+    $name = preg_replace('/[\\\\\/:*?"<>|\x00-\x1F]+/u', ' ', implode(' - ', $parts));
+    $name = trim(preg_replace('/\s+/u', ' ', $name), ' .');
+    if (mb_strlen($name) > 150) $name = rtrim(mb_substr($name, 0, 150), ' .-');
+    return ($name !== '' ? $name : 'document') . '.' . $ext;
+}
+
 function getDealInfo($dealID) {
     $res = CCrmDeal::GetList(array("ID" => "ASC"), array("ID" => $dealID), array());
     if ($arDeal = $res->Fetch()) return $arDeal;
@@ -954,13 +976,13 @@ if (!empty($_POST)) {
                 );
 
                 ob_end_clean();
-                if ($convertToPdf) {
-                    header('Content-Type: application/pdf');
-                    header('Content-Disposition: attachment; filename="document.pdf"');
-                } else {
-                    header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-                    header('Content-Disposition: attachment; filename="document.docx"');
-                }
+                $ext = $convertToPdf ? 'pdf' : 'docx';
+                $downloadName = docDownloadName($name_docs, $deal, $resContractArrIDInfo, $company, $ext);
+                header($convertToPdf
+                    ? 'Content-Type: application/pdf'
+                    : 'Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+                // ქართული სახელი - filename* (UTF-8); filename - ძველი ბრაუზერებისთვის
+                header('Content-Disposition: attachment; filename="document.' . $ext . '"; filename*=UTF-8\'\'' . rawurlencode($downloadName));
                 header('Content-Length: ' . strlen($generatedFile));
                 echo $generatedFile;
                 exit;
