@@ -71,6 +71,11 @@ class Restructuring
 	const DOC_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
 	const DOC_MAX_SIZE = 20971520;
 	const DOC_MAX_FILES = 20;
+	/** სია 18 „ხელშეკრულებები" (დილის ტაბი): DEAL_ID - გაყიდული დილი (უპრეფიქსო ID), AGREEMENT - ფაილი, სახელი „#ბინის ნომერი".
+	 *  დადასტურებული რესტრუქტურიზაციის დოკუმენტები აქაც ემატება (copyDocsToContracts) */
+	const CONTRACTS_IBLOCK = 18;
+	const F18_DEAL = 'DEAL_ID';
+	const F18_FILE = 'AGREEMENT';
 	/** კალკულატორის ველები, რომლებიც შენახულ კალკულაციაში ინახება (ხელახლა ჩასატვირთად) */
 	const FORM_FIELDS = ['price', 'discountNum', 'discountPerSqm', 'discountPercent', 'period', 'advancePayDate', 'advancePayment',
 		'advancePaymentPercent', 'startDate', 'endDate', 'lastPayment', 'lastPaymentPercent', 'monthAmount', 'lastPayDate'];
@@ -763,6 +768,66 @@ class Restructuring
 		return $out;
 	}
 
+	/**
+	 * დადასტურების შემდეგ II ეტაპის (ხელმოწერილი) დოკუმენტები გაყიდული დილის „ხელშეკრულებების" ტაბში (სია 18):
+	 * თითო ფაილზე ერთი ჩანაწერი („#ბინის ნომერი - რესტრუქტურიზაცია #ID"), ფაილის ასლით - რესტრუქტურიზაციის
+	 * ჩანაწერისგან დამოუკიდებლად. შეცდომა დადასტურებას არ აჩერებს (მხოლოდ ლოგში). აბრუნებს დამატებული ფაილების რაოდენობას.
+	 */
+	private static function copyDocsToContracts($elementId, $saleId, $userId)
+	{
+		$added = 0;
+		try
+		{
+			if ($elementId <= 0 || $saleId <= 0 || !Loader::includeModule('iblock'))
+			{
+				return 0;
+			}
+			$ob = \CIBlockElement::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'ID' => $elementId, 'CHECK_PERMISSIONS' => 'N'], false, false, ['ID', 'IBLOCK_ID'])->GetNextElement();
+			if (!$ob)
+			{
+				return 0;
+			}
+			$props = $ob->GetProperties();
+			$sale = self::loadDeal($saleId);
+			$number = trim((string)($sale[self::UF_NUMBER] ?? ''));
+			$name = ($number !== '' ? '#' . $number . ' - ' : '') . 'რესტრუქტურიზაცია #' . $elementId;
+			foreach ((array)self::rawValue($props[self::DOC_FIELD] ?? []) as $fileId)
+			{
+				$file = (int)$fileId > 0 ? \CFile::MakeFileArray((int)$fileId) : null;
+				if (!is_array($file) || empty($file['tmp_name']))
+				{
+					self::log("restructuring $elementId: file $fileId not found for contracts list");
+					continue;
+				}
+				$file['MODULE_ID'] = 'iblock';
+				$el = new \CIBlockElement();
+				$id = (int)$el->Add([
+					'IBLOCK_ID' => self::CONTRACTS_IBLOCK,
+					'NAME' => $name,
+					'ACTIVE' => 'Y',
+					'CREATED_BY' => (int)$userId ?: 1,
+					'MODIFIED_BY' => (int)$userId ?: 1,
+					'PROPERTY_VALUES' => [self::F18_DEAL => $saleId, self::F18_FILE => $file],
+				], false, false);
+				if ($id > 0)
+				{
+					$added++;
+				}
+				else
+				{
+					self::log("restructuring $elementId: contracts list add failed: " . $el->LAST_ERROR);
+				}
+			}
+			self::log("restructuring $elementId: $added document(s) added to contracts list (deal $saleId)");
+		}
+		catch (\Throwable $e)
+		{
+			self::log("restructuring $elementId: contracts list copy failed: " . $e->getMessage());
+		}
+
+		return $added;
+	}
+
 	/** დოკუმენტების ტექსტი BP-სა და კომენტარისთვის: „- ხელშეკრულება.pdf: https://..." */
 	private static function docLinksText(array $links)
 	{
@@ -1041,10 +1106,12 @@ class Restructuring
 			$summary = self::applySchedule($el['json'], (int)$elementId);
 			\CIBlockElement::SetPropertyValuesEx($elementId, self::CALC_IBLOCK, self::decisionProps(self::ST_APPROVED, $userId));
 			$result = 'რესტრუქტურიზაცია #' . $elementId . ' დადასტურდა, განვადების გრაფიკი შეიცვალა (' . $summary . ').';
+			$copied = self::copyDocsToContracts((int)$elementId, (int)$el['json']['dealId'], $userId);
 			self::comment($dealIds, 'რესტრუქტურიზაციის გრაფიკი #' . $elementId . ' დადასტურდა.'
 				. "\nდაადასტურა: " . $by
 				. ($comment !== '' ? "\nკომენტარი: " . $comment : '')
 				. "\nგრაფიკი შეიცვალა: " . $summary
+				. ($copied > 0 ? "\nხელმოწერილი დოკუმენტი დაემატა გაყიდული დილის „ხელშეკრულებებში“ (" . $copied . ' ფაილი).' : '')
 				. "\n" . self::graphLinkBb($elementId), $userId ?: 1);
 			self::log("restructuring $elementId approved by $userId: $summary");
 		}
