@@ -1897,6 +1897,8 @@ class Restructuring
 		$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => self::DOC_FIELD])->Fetch();
 		if ($exists)
 		{
+			self::registerListField((int)$exists['ID'], self::DOC_FIELD_NAME, 240);
+
 			return (int)$exists['ID'];
 		}
 		$prop = new \CIBlockProperty();
@@ -1914,8 +1916,44 @@ class Restructuring
 		{
 			self::log('ensureDocField failed: ' . $prop->LAST_ERROR);
 		}
+		else
+		{
+			self::registerListField($id, self::DOC_FIELD_NAME, 240);
+		}
 
 		return $id;
+	}
+
+	/**
+	 * iblock-ის თვისება Lists-ის ველებში: მის გარეშე ველი არ ჩანს სიის ელემენტის ფორმაში და დილის
+	 * „განვადების ისტორიის" ტაბის სვეტებში. რედაქტირების ფორმაში ჩანს, მხოლოდ საკითხავად.
+	 * Lists ველების შემადგენლობას ფორმის საერთო განლაგებიდან (form_element_<ID>) კითხულობს და b_lists_field-ის
+	 * ჩანაწერს, რომელიც იქ არ არის, შლის - ამიტომ ჯერ განლაგებაში ემატება, მერე ჩანაწერი და პარამეტრები.
+	 */
+	private static function registerListField($propId, $name, $sort)
+	{
+		if ($propId <= 0 || !Loader::includeModule('lists') || !class_exists('\CListPropertyField'))
+		{
+			return;
+		}
+		$fieldId = 'PROPERTY_' . $propId;
+		$formId = 'form_element_' . self::CALC_IBLOCK;
+		$layout = \CUserOptions::GetOption('form', $formId, false, 0);
+		if (is_array($layout) && !empty($layout['tabs']) && strpos($layout['tabs'], $fieldId . '--#--') === false)
+		{
+			$tabs = explode('--;--', $layout['tabs']);
+			$tabs[0] .= '--,--' . $fieldId . '--#--' . str_replace('-', '', $name);
+			$layout['tabs'] = implode('--;--', $tabs);
+			\CUserOptions::SetOption('form', $formId, $layout, true);
+		}
+		$field = new \CListPropertyField(self::CALC_IBLOCK, $fieldId, $name, $sort);
+		$field->SetSettings([
+			'SHOW_ADD_FORM' => 'N',
+			'SHOW_EDIT_FORM' => 'Y',
+			'ADD_READ_ONLY_FIELD' => 'N',
+			'EDIT_READ_ONLY_FIELD' => 'Y',
+			'SHOW_FIELD_PREVIEW' => 'N',
+		]);
 	}
 
 	/** სია 21-ის ველი F21_AS_DEAL („After Sales დილი", CRM-ის ბმა დილზე, უპრეფიქსო ID - როგორც DEAL); აბრუნებს ID-ს */
@@ -1928,6 +1966,8 @@ class Restructuring
 		$exists = \CIBlockProperty::GetList([], ['IBLOCK_ID' => self::CALC_IBLOCK, 'CODE' => self::F21_AS_DEAL])->Fetch();
 		if ($exists)
 		{
+			self::registerListField((int)$exists['ID'], 'After Sales დილი', 250);
+
 			return (int)$exists['ID'];
 		}
 		$prop = new \CIBlockProperty();
@@ -1945,6 +1985,10 @@ class Restructuring
 		if (!$id)
 		{
 			self::log('ensureAsDealField failed: ' . $prop->LAST_ERROR);
+		}
+		else
+		{
+			self::registerListField($id, 'After Sales დილი', 250);
 		}
 
 		return $id;
