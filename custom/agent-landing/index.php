@@ -352,6 +352,46 @@ $apiUrl  = '/rest/public/addAgentLead.php';
       gap: 14px;
     }
 
+    .id-type {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .id-type-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+      padding: 8px 14px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #fbfcfd;
+      color: var(--ink);
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .id-type-option input {
+      margin: 0;
+      accent-color: var(--navy);
+      cursor: pointer;
+    }
+
+    .id-type-option:has(input:checked) {
+      border-color: var(--navy);
+      background: var(--white);
+      color: var(--navy);
+      box-shadow: 0 0 0 3px var(--navy-soft);
+    }
+
+    .id-type-option:has(input:focus-visible) {
+      box-shadow: 0 0 0 4px var(--navy-soft);
+    }
+
     .lead-status {
       display: grid;
       grid-template-columns: 1fr;
@@ -496,7 +536,16 @@ $apiUrl  = '/rest/public/addAgentLead.php';
         </div>
 
         <div class="field">
-          <label>კლიენტის ტელეფონი <span class="req">*</span></label>
+          <label for="clientIdNumber">კლიენტის პირადი ნომერი ან პასპორტის ნომერი <span class="req">*</span></label>
+          <div class="id-type" role="radiogroup" aria-label="დოკუმენტის ტიპი">
+            <label class="id-type-option"><input type="radio" name="id_type" value="personal" checked> პირადი ნომერი</label>
+            <label class="id-type-option"><input type="radio" name="id_type" value="passport"> პასპორტის ნომერი</label>
+          </div>
+          <input type="text" id="clientIdNumber" name="id_number" autocomplete="off" required>
+        </div>
+
+        <div class="field">
+          <label>კლიენტის ტელეფონი (მაქსიმუმ 2) <span class="req">*</span></label>
           <div class="phones" id="phonesList"></div>
           <button type="button" class="btn-add" id="addPhoneBtn">+ ტელეფონის დამატება</button>
         </div>
@@ -562,6 +611,8 @@ $apiUrl  = '/rest/public/addAgentLead.php';
         YE967 YT262 ZA27 ZM260 ZW263
       `;
       const DEFAULT_COUNTRY = 'GE';
+      // ერთ ლიდზე მაქსიმუმ 2 ტელეფონი (იგივე ზღვარი სერვერზე: AGENT_LEAD_MAX_PHONES)
+      const MAX_PHONES = 2;
       const TOP_COUNTRIES = ['GE', 'RU', 'UA', 'AM', 'AZ', 'TR', 'IL', 'KZ', 'BY', 'US', 'GB', 'DE'];
 
       // სახელები ბიტრიქსის მსგავსად ინგლისურადაა; ეს სიტყვები ქართულად ძებნისთვისაა
@@ -587,6 +638,49 @@ $apiUrl  = '/rest/public/addAgentLead.php';
       const statusBox = document.getElementById('statusBox');
       const agencyInput = document.getElementById('agency');
       const agentInput = document.getElementById('agent');
+      const idInput = document.getElementById('clientIdNumber');
+      const idTypeInputs = Array.from(form.querySelectorAll('input[name="id_type"]'));
+
+      // ── პირადი ნომერი / პასპორტი ─────────────────────────────────────────
+      // პირადი ნომერი: 11 ციფრი; პასპორტი: 5-20 ლათინური ასო ან ციფრი (იგივე წესი სერვერზე)
+
+      function idType() {
+        const checked = idTypeInputs.find(function (input) { return input.checked; });
+        return checked ? checked.value : 'personal';
+      }
+
+      function normalizeIdValue(value) {
+        return idType() === 'passport'
+          ? String(value || '').toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 20)
+          : onlyDigits(value).slice(0, 11);
+      }
+
+      function syncIdType() {
+        const passport = idType() === 'passport';
+        idInput.placeholder = passport ? 'მაგ. 15AB12345' : '11 ციფრი';
+        idInput.inputMode = passport ? 'text' : 'numeric';
+        idInput.maxLength = passport ? 20 : 11;
+        idInput.value = normalizeIdValue(idInput.value);
+      }
+
+      function idError(value) {
+        if (!value) return 'გთხოვთ მიუთითოთ კლიენტის პირადი ნომერი ან პასპორტის ნომერი.';
+        if (idType() === 'passport') {
+          return /^[A-Z0-9]{5,20}$/.test(value) ? '' : 'პასპორტის ნომერი უნდა შედგებოდეს 5-20 ლათინური ასოსგან ან ციფრისგან.';
+        }
+        return /^\d{11}$/.test(value) ? '' : 'პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან.';
+      }
+
+      idTypeInputs.forEach(function (input) {
+        input.addEventListener('change', function () {
+          syncIdType();
+          idInput.focus();
+        });
+      });
+      idInput.addEventListener('input', function () {
+        const value = normalizeIdValue(idInput.value);
+        if (value !== idInput.value) idInput.value = value;
+      });
 
       // წინა ვერსია სააგენტოს/აგენტის ჩანაწერებს ბრაუზერში იმახსოვრებდა - ვშლით
       try {
@@ -981,9 +1075,11 @@ $apiUrl  = '/rest/public/addAgentLead.php';
           const btn = row.querySelector('.btn-ghost');
           if (btn) btn.disabled = rows.length <= 1;
         });
+        addPhoneBtn.hidden = rows.length >= MAX_PHONES;
       }
 
       addPhoneBtn.addEventListener('click', function () {
+        if (phonesList.querySelectorAll('.phone-row').length >= MAX_PHONES) return;
         const input = createPhoneRow();
         input.focus();
       });
@@ -997,6 +1093,8 @@ $apiUrl  = '/rest/public/addAgentLead.php';
         const agent = agentInput.value.trim();
         const agencyComment = document.getElementById('agencyComment').value.trim();
         const leadStatus = document.getElementById('leadFix').checked ? 'fix' : 'contact';
+        const idValue = normalizeIdValue(idInput.value);
+        const idMessage = idError(idValue);
         const phoneRows = Array.from(phonesList.querySelectorAll('.phone-row'));
         const phones = phoneRows
           .map(function (row) { return rowPhone(row); })
@@ -1005,6 +1103,11 @@ $apiUrl  = '/rest/public/addAgentLead.php';
 
         if (!clientName) {
           showStatus('err', 'გთხოვთ მიუთითოთ კლიენტის სახელი/გვარი.');
+          return;
+        }
+        if (idMessage) {
+          showStatus('err', idMessage);
+          idInput.focus();
           return;
         }
         if (!phones.length) {
@@ -1029,6 +1132,8 @@ $apiUrl  = '/rest/public/addAgentLead.php';
             headers: { 'Content-Type': 'application/json; charset=utf-8' },
             body: JSON.stringify({
               client_name: clientName,
+              id_type: idType(),
+              id_number: idValue,
               phones: phones,
               agency: agency,
               agent: agent,
@@ -1047,6 +1152,7 @@ $apiUrl  = '/rest/public/addAgentLead.php';
           showStatus('ok', 'დილი შეიქმნა წარმატებით' + (data.dealId ? ' (#' + data.dealId + ')' : '') + '.');
           closeCountryMenu();
           form.reset();
+          syncIdType();
           phonesList.innerHTML = '';
           createPhoneRow();
         } catch (error) {
@@ -1057,6 +1163,7 @@ $apiUrl  = '/rest/public/addAgentLead.php';
         }
       });
 
+      syncIdType();
       createPhoneRow();
     })();
   </script>

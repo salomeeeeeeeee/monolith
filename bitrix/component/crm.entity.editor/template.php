@@ -302,23 +302,47 @@ if (!empty($htmlEditorConfigs))
 	?></div>
 <?php endif ?>
 <?php
-// SOURCE_ID — option UC_61RG25 selectable only by users 1 and 3.
-// Removed from the field's item list before the editor is built, so it never shows in the dropdown.
-// If the entity already has UC_61RG25 (set by an admin), the option is kept so the value still displays.
-$sourceRestrictedValue = 'UC_61RG25';
+// SOURCE_ID - options removed from the field's item list before the editor is built, so they never show in the dropdown:
+//  - UC_61RG25 (ძველი ბაზა): selectable only by users 1 and 3 (any entity);
+//  - UC_HN9W32 (სააგენტო/აგენტი): deals only, selectable only by admins - written by the agent form;
+//  - deal created automatically (ORIGINATOR_ID = monolith_auto: agent form / site / Dailo): non-admins see only
+//    the current source, so it cannot be changed.
+// The current value is always kept so it still displays. Server-side guard: local/php_interface/deal_source_lock.php
 $sourceAllowedUsers = [1, 3];
 $sourceCurrentValue = (string)(
 	$arResult['ENTITY_DATA']['SOURCE_ID']
 	?? $arResult['PREPARED_ENTITY_DATA']['SOURCE_ID']
 	?? ''
 );
-
+$sourceHiddenValues = [];
+$sourceOnlyCurrent = false;
+if (!in_array((int)$GLOBALS['USER']->GetID(), $sourceAllowedUsers, true))
+{
+	$sourceHiddenValues[] = 'UC_61RG25';
+}
 if (
-	!in_array((int)$GLOBALS['USER']->GetID(), $sourceAllowedUsers, true)
-	&& $sourceCurrentValue !== $sourceRestrictedValue
+	class_exists('MonolithDealSourceLock')
+	&& (int)($arResult['ENTITY_TYPE_ID'] ?? 0) === \CCrmOwnerType::Deal
+	&& !$GLOBALS['USER']->IsAdmin()
 )
 {
-	$dmgFilterSourceItems = function (&$node) use (&$dmgFilterSourceItems, $sourceRestrictedValue)
+	$sourceHiddenValues[] = MonolithDealSourceLock::AGENT_SOURCE_ID;
+	$sourceOnlyCurrent = $sourceCurrentValue !== ''
+		&& MonolithDealSourceLock::isAutoDeal((int)($arResult['ENTITY_ID'] ?? 0));
+}
+$sourceHiddenValues = array_values(array_diff($sourceHiddenValues, [$sourceCurrentValue]));
+
+if ($sourceHiddenValues || $sourceOnlyCurrent)
+{
+	$dmgKeepSourceItem = static function ($item) use ($sourceHiddenValues, $sourceOnlyCurrent, $sourceCurrentValue)
+	{
+		$value = (string)($item['VALUE'] ?? '');
+		return $sourceOnlyCurrent
+			? $value === $sourceCurrentValue
+			: !in_array($value, $sourceHiddenValues, true);
+	};
+
+	$dmgFilterSourceItems = function (&$node) use (&$dmgFilterSourceItems, $dmgKeepSourceItem)
 	{
 		if (!is_array($node))
 		{
@@ -331,13 +355,7 @@ if (
 			&& is_array($node['data']['items'])
 		)
 		{
-			$node['data']['items'] = array_values(array_filter(
-				$node['data']['items'],
-				static function ($item) use ($sourceRestrictedValue)
-				{
-					return (string)($item['VALUE'] ?? '') !== $sourceRestrictedValue;
-				}
-			));
+			$node['data']['items'] = array_values(array_filter($node['data']['items'], $dmgKeepSourceItem));
 		}
 
 		foreach ($node as &$child)

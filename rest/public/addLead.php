@@ -6,6 +6,8 @@ define("NO_AGENT_STATISTIC",    "Y");
 define("NO_AGENT_CHECK",        true);
 define("DisableEventsCheck",    true);
 define("NOT_CHECK_PERMISSIONS", true);
+// წყაროს დაცვა (local/php_interface/deal_source_lock.php) ამ სკრიპტს არ ეხება
+define("MONOLITH_AUTO_DEAL_SOURCE", true);
 
 require($_SERVER["DOCUMENT_ROOT"] . "/bitrix/modules/main/include/prolog_before.php");
 
@@ -627,6 +629,9 @@ $dealFields = array_merge($dealValues, [
     'CONTACT_ID'     => $contactId,
     'ASSIGNED_BY_ID' => LEAD_ASSIGNED_BY_ID,
     'OPENED'         => 'Y',
+    // ავტომატურად შექმნილი დილი - წყაროს მხოლოდ ადმინი ცვლის (local/php_interface/deal_source_lock.php)
+    'ORIGINATOR_ID'  => 'monolith_auto',
+    'ORIGIN_ID'      => 'dailo',
 ]);
 
 $deal = new CCrmDeal(false);

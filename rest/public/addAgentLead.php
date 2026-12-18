@@ -6,6 +6,8 @@ define("NO_AGENT_STATISTIC",    "Y");
 define("NO_AGENT_CHECK",        true);
 define("DisableEventsCheck",    true);
 define("NOT_CHECK_PERMISSIONS", true);
+// წყაროს დაცვა (local/php_interface/deal_source_lock.php) ამ სკრიპტს არ ეხება - ფორმაზე შესული მენეჯერის სესიითაც
+define("MONOLITH_AUTO_DEAL_SOURCE", true);
 
 require($_SERVER["DOCUMENT_ROOT"] . "/bitrix/modules/main/include/prolog_before.php");
 
@@ -37,6 +39,19 @@ const AGENT_LEAD_ANY_CONTACT_HOLDS_PHONE = true;
 // აგენტის მიერ დაფიქსირებული ნომერი ამდენი თვის შემდეგ თავისუფლდება (მხოლოდ ძველ წესში)
 const AGENT_LEAD_FIXATION_MONTHS = 3;
 const AGENT_LEAD_F_AGENCY_AGENT  = "UF_CRM_1790340288"; // string: სააგენტო/აგენტი ფორმიდან
+
+// ერთ ლიდზე მაქსიმუმ ამდენი ტელეფონი (2026-12-18, მოთხოვნა: აგენტი ბევრ ნომერს ერთად ვეღარ დაიკავებს)
+const AGENT_LEAD_MAX_PHONES = 2;
+
+// კლიენტის პირადი ნომერი ან პასპორტის ნომერი - სავალდებულო (2026-12-18). კონტაქტის ველებში იწერება.
+const AGENT_LEAD_ID_PERSONAL      = 'personal';
+const AGENT_LEAD_ID_PASSPORT      = 'passport';
+const AGENT_LEAD_C_PERSONAL_ID    = "UF_CRM_1781244744534"; // კონტაქტი: პირადი ნომერი
+const AGENT_LEAD_C_PASSPORT       = "UF_CRM_1790776088";    // კონტაქტი: პასპორტის ნომერი
+
+// ავტომატურად შექმნილი დილის ნიშანი - მისი წყარო მენეჯერს ვერ შეცვლის (local/php_interface/deal_source_lock.php)
+const AGENT_LEAD_ORIGINATOR_ID    = 'monolith_auto';
+const AGENT_LEAD_ORIGIN_ID        = 'agent_form';
 
 function agentLeadRespond(array $payload, $httpCode = 200)
 {
@@ -275,13 +290,49 @@ function agentLeadGetPhones($contactId)
     return array_values(array_filter($values));
 }
 
-function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '')
+/**
+ * პირადი ნომერი: ზუსტად 11 ციფრი (საქართველოს პირადი ნომრის ფორმატი).
+ * პასპორტი: 5-20 ლათინური ასო ან ციფრი (ჰარი / ტირე იშლება).
+ * აბრუნებს [ნორმალიზებული ნომერი, შეცდომის ტექსტი].
+ */
+function agentLeadNormalizeIdNumber($idType, $idNumber)
+{
+    $idNumber = trim((string)$idNumber);
+    if ($idNumber === '') {
+        return ['', 'მიუთითეთ კლიენტის პირადი ნომერი ან პასპორტის ნომერი'];
+    }
+    if ($idType === AGENT_LEAD_ID_PASSPORT) {
+        $value = strtoupper(preg_replace('/[\s\-]+/u', '', $idNumber));
+        if (!preg_match('/^[A-Z0-9]{5,20}$/', $value)) {
+            return ['', 'პასპორტის ნომერი უნდა შედგებოდეს 5-20 ლათინური ასოსგან ან ციფრისგან'];
+        }
+        return [$value, ''];
+    }
+    $value = preg_replace('/\D+/', '', $idNumber);
+    if (strlen($value) !== 11) {
+        return ['', 'პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან'];
+    }
+    return [$value, ''];
+}
+
+function agentLeadIdLine($idType, $idNumber)
+{
+    if ($idNumber === '') {
+        return '';
+    }
+    return ($idType === AGENT_LEAD_ID_PASSPORT ? 'პასპორტის ნომერი: ' : 'პირადი ნომერი: ') . $idNumber;
+}
+
+function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '', $idLine = '')
 {
     $lines = [];
     if ($leadStatus !== '') {
         $lines[] = 'ლიდის სტატუსი: ' . ($leadStatus === AGENT_LEAD_STATUS_FIX
             ? 'Fix (სეილი დაუკავშირდება, აგენტიც ემუშავება კლიენტს)'
             : 'სეილი სრულად მოემსახურება (აგენტის ჩართულობის გარეშე)');
+    }
+    if ($idLine !== '') {
+        $lines[] = $idLine;
     }
     if ($agency !== '') {
         $lines[] = 'სააგენტო: ' . $agency;
@@ -295,9 +346,9 @@ function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '
     return implode("\n", $lines);
 }
 
-function agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus = '')
+function agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus = '', $idLine = '')
 {
-    $text = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus);
+    $text = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus, $idLine);
     if ($text === '') {
         return '';
     }
@@ -361,6 +412,10 @@ $agency         = agentLeadPick($input, ['agency', 'agency_name', 'agencyName'])
 $agent          = agentLeadPick($input, ['agent', 'agent_name', 'agentName']);
 $agencyComment  = agentLeadPick($input, ['agency_comment', 'agencyComment', 'comment']);
 $leadStatus     = strtolower((string)agentLeadPick($input, ['lead_status', 'leadStatus']));
+$idType         = strtolower((string)agentLeadPick($input, ['id_type', 'idType'])) === AGENT_LEAD_ID_PASSPORT
+    ? AGENT_LEAD_ID_PASSPORT
+    : AGENT_LEAD_ID_PERSONAL;
+$idNumberRaw    = agentLeadPick($input, ['id_number', 'idNumber']);
 $phones         = agentLeadCollectPhones($input);
 
 // ფორმის მხრიდან ნომრის წინასწარი შემოწმება - დილი არ იქმნება
@@ -378,8 +433,20 @@ if ($firstName === '' && $lastName === '' && $clientName === '') {
     agentLeadRespond(['status' => 400, 'message' => 'კლიენტის სახელი/გვარი სავალდებულოა'], 400);
 }
 
+[$idNumber, $idError] = agentLeadNormalizeIdNumber($idType, is_array($idNumberRaw) ? '' : $idNumberRaw);
+if ($idError !== '') {
+    agentLeadRespond(['status' => 400, 'message' => $idError], 400);
+}
+
 if (empty($phones)) {
     agentLeadRespond(['status' => 400, 'message' => 'მიუთითეთ მინიმუმ ერთი ტელეფონის ნომერი'], 400);
+}
+
+if (count($phones) > AGENT_LEAD_MAX_PHONES) {
+    agentLeadRespond([
+        'status'  => 400,
+        'message' => 'ერთ კლიენტზე მაქსიმუმ ' . AGENT_LEAD_MAX_PHONES . ' ტელეფონის ნომრის მითითება შეიძლება',
+    ], 400);
 }
 
 if ($agency === '' && $agent === '') {
@@ -408,8 +475,10 @@ if ($displayName === '') {
     $displayName = $clientName;
 }
 
-$comments = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus);
-$commentsHtml = agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus);
+$idLine = agentLeadIdLine($idType, $idNumber);
+$idField = $idType === AGENT_LEAD_ID_PASSPORT ? AGENT_LEAD_C_PASSPORT : AGENT_LEAD_C_PERSONAL_ID;
+$comments = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus, $idLine);
+$commentsHtml = agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus, $idLine);
 
 global $USER;
 $authorizedHere = false;
@@ -440,6 +509,11 @@ if ($contactId > 0) {
     }
     if ($lastName !== '' && trim((string)($existing['LAST_NAME'] ?? '')) === '') {
         $contactFields['LAST_NAME'] = $lastName;
+    }
+    // პირადი / პასპორტის ნომერი - მხოლოდ თუ კონტაქტზე ჯერ არ წერია
+    global $USER_FIELD_MANAGER;
+    if (trim((string)$USER_FIELD_MANAGER->GetUserFieldValue('CRM_CONTACT', $idField, $contactId)) === '') {
+        $contactFields[$idField] = $idNumber;
     }
 
     if (!empty($contactFields)) {
@@ -488,6 +562,7 @@ if ($contactId > 0) {
         'ASSIGNED_BY_ID' => $assignedById,
         'OPENED'         => 'Y',
         'FM'             => ['PHONE' => $fmPhones],
+        $idField         => $idNumber,
     ];
 
     $contact = new CCrmContact(false);
@@ -523,6 +598,9 @@ $dealFields = [
     'COMMENTS'       => $commentsHtml !== '' ? $commentsHtml : $comments,
     // ფორმაში ჩაწერილი სააგენტო/აგენტი - ორივე თუ მიუთითეს, „სააგენტო / აგენტი“
     AGENT_LEAD_F_AGENCY_AGENT => implode(' / ', array_filter([$agency, $agent], 'strlen')),
+    // ავტომატურად შექმნილი დილი - წყაროს მხოლოდ ადმინი ცვლის
+    'ORIGINATOR_ID'  => AGENT_LEAD_ORIGINATOR_ID,
+    'ORIGIN_ID'      => AGENT_LEAD_ORIGIN_ID,
 ];
 if ($isFix) {
     $dealFields[AGENT_LEAD_F_FIX] = AGENT_LEAD_FIX_ENUM_ID;

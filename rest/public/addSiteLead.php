@@ -45,6 +45,8 @@ define("NO_AGENT_STATISTIC",    "Y");
 define("NO_AGENT_CHECK",        true);
 define("DisableEventsCheck",    true);
 define("NOT_CHECK_PERMISSIONS", true);
+// წყაროს დაცვა (local/php_interface/deal_source_lock.php) ამ სკრიპტს არ ეხება
+define("MONOLITH_AUTO_DEAL_SOURCE", true);
 
 // ── Configuration ───────────────────────────────────────────────────────
 
@@ -967,6 +969,9 @@ $dealFields = [
     'COMMENTS'            => str_replace("\n", '<br>', htmlspecialchars($commentsText, ENT_QUOTES, 'UTF-8')),
     SITE_LEAD_F_SITE_NAME => mb_substr($displayName, 0, 250),
     SITE_LEAD_F_PRODUCT   => $productText,
+    // ავტომატურად შექმნილი დილი - წყაროს მხოლოდ ადმინი ცვლის (local/php_interface/deal_source_lock.php)
+    'ORIGINATOR_ID'       => 'monolith_auto',
+    'ORIGIN_ID'           => 'website',
 ];
 if ($link !== '' && preg_match('~^https?://~i', $link)) {
     $dealFields[SITE_LEAD_F_LINK] = mb_substr($link, 0, 500);

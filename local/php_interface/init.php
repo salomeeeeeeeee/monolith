@@ -6,6 +6,9 @@ require_once __DIR__ . '/site_webhook.php';
 // გაყიდული (WON) დილის სტადიას მხოლოდ ადმინი ცვლის
 require_once __DIR__ . '/won_stage_lock.php';
 
+// დილის წყარო: "სააგენტო/აგენტი" ხელით ვერ აირჩევა, ავტომატურად შექმნილი დილის წყარო არ იცვლება (ადმინის გარდა)
+require_once __DIR__ . '/deal_source_lock.php';
+
 // ბინის გარეშე დილი რეზერვაციაზე / ხელშეკრულებაზე / გაყიდულზე ვერ გადადის
 require_once __DIR__ . '/apartment_stage_guard.php';
 
