@@ -20,9 +20,10 @@ $INV_CFG = array(
     "IBLOCK_PAYMENTS" => 23,                       // payments
     "CURRENCY_FIELD"  => "UF_CRM_1702019032102",   // deal currency
     "GEL_ID"          => 322,                      // enum ID meaning GEL
+    "EUR_ID"          => 0,                        // enum ID meaning EUR (0 => detected from the enum text: EUR / € / ევრო)
 
     // Deal fields
-    "PROJECT_FIELD"   => "",   // project name field
+    "PROJECT_FIELD"   => "",   // project name field — ALSO decides which bank account is printed (see $INV_BANKS)
     "ADDRESS_FIELD"   => "",   // property address
     "CADASTRAL_FIELD" => "UF_CRM_1782206163787",   // ს/კ (cadastral code)
     "APARTMENT_FIELD" => "",                       // (unused — apartment data is built from the 4 fields below)
@@ -43,6 +44,9 @@ $INV_CFG = array(
     "ADDRESS_DEFAULT"   => "ქალაქი თბილისი, ქუჩა ნადიკვარი, N: 34-ის მიმდებარედ",
     "DELIVERY_DEFAULT"  => "პრემიუმ მწვანე კარკასი",
 
+    // Bank set used when the project name matches none of $INV_BANKS
+    "BANK_DEFAULT"      => "ETHNO",
+
     "ASSETS"            => "/crm/deal/invoice_assets",
 
     // These user IDs may open invoices WITH their signature
@@ -58,14 +62,65 @@ $INV_CFG = array(
     ),
 );
 
-// Supplier (static)
-$INV_SUPPLIER = array(
-    "NAME"    => 'შპს "მონოლით ჯგუფი პლუსი"',
-    "CODE"    => "204943357",
-    "ADDRESS" => "ქ.თბილისი, კრწანისის რაიონი, ბეჟან კალანდაძის ქუჩა N3, სართული 9, ბინა 67",
-    "ACCOUNT" => "GE19BG0000000553216688",
-    "SWIFT"   => "BAGAGE22",
-    "BANK"    => "თბილისი, „საქართველოს ბანკი“",
+// Supplier companies (static). Empty CODE / ADDRESS => that line is not printed.
+$INV_COMPANIES = array(
+    "MONOLITH" => array(
+        "NAME"    => 'შპს "მონოლით ჯგუფი პლუსი"',
+        "CODE"    => "204943357",
+        "ADDRESS" => "ქ.თბილისი, კრწანისის რაიონი, ბეჟან კალანდაძის ქუჩა N3, სართული 9, ბინა 67",
+    ),
+    "NEWDEPO" => array(
+        "NAME"    => "სს ნიუ დეპო",
+        "CODE"    => "",   // TODO: საიდენტიფიკაციო კოდი
+        "ADDRESS" => "",   // TODO: იურიდიული მისამართი
+    ),
+);
+
+// Bank (same for all accounts)
+$INV_BANK_INFO = array(
+    "SWIFT" => "BAGAGE22",
+    "BANK"  => "თბილისი, „საქართველოს ბანკი“",
+);
+
+// Bank account per project + currency.
+// MATCH = text fragments searched in the deal's project name (first match wins, checked top to bottom).
+$INV_BANKS = array(
+    "DIGOMI" => array(
+        "MATCH"    => array("დიღომ"),
+        "COMPANY"  => "MONOLITH",
+        "ACCOUNTS" => array(
+            "GEL" => "GE93BG0000000580627459",
+            "USD" => "GE93BG0000000580627459",
+            "EUR" => "GE93BG0000000580627459",
+        ),
+    ),
+    "ETHNO" => array(
+        "MATCH"    => array("ეთნო"),
+        "COMPANY"  => "MONOLITH",
+        "ACCOUNTS" => array(
+            "GEL" => "GE19BG0000000553216688",
+            "USD" => "GE93BG0000000580624840",
+            "EUR" => "GE19BG0000000553216688",
+        ),
+    ),
+    "GULI" => array(
+        "MATCH"    => array("გული"),
+        "COMPANY"  => "MONOLITH",
+        "ACCOUNTS" => array(
+            "GEL" => "GE21BG0000000541155187",
+            "USD" => "GE39BG0000000541154281",
+            "EUR" => "GE44BG0000000539702780",
+        ),
+    ),
+    "NEWDEPO" => array(
+        "MATCH"    => array("ნიუ დეპო", "დეპო"),
+        "COMPANY"  => "NEWDEPO",
+        "ACCOUNTS" => array(
+            "GEL" => "GE82BG0000000482087200",
+            "USD" => "GE82BG0000000482087200",
+            "EUR" => "GE82BG0000000482087200",
+        ),
+    ),
 );
 
 // Footer (next to the footer banner)
@@ -151,6 +206,34 @@ function inv_uf($entityId, $row, $code) {
     return trim(implode(", ", $out));
 }
 
+/** Deal currency as GEL / USD / EUR */
+function inv_currencyCode($deal, $cfg) {
+    $raw = isset($deal[$cfg["CURRENCY_FIELD"]]) ? $deal[$cfg["CURRENCY_FIELD"]] : "";
+    if (is_array($raw)) $raw = reset($raw);
+
+    if ($raw !== "" && $raw == $cfg["GEL_ID"]) return "GEL";
+    if (!empty($cfg["EUR_ID"]) && $raw == $cfg["EUR_ID"]) return "EUR";
+
+    $txt = mb_strtoupper(inv_uf("CRM_DEAL", $deal, $cfg["CURRENCY_FIELD"]), "UTF-8");
+    foreach (array("EUR", "€", "ევრო") as $k) {
+        if ($txt !== "" && mb_strpos($txt, $k, 0, "UTF-8") !== false) return "EUR";
+    }
+    foreach (array("GEL", "₾", "ლარ") as $k) {
+        if ($txt !== "" && mb_strpos($txt, $k, 0, "UTF-8") !== false) return "GEL";
+    }
+    return "USD";
+}
+
+/** Key of $INV_BANKS whose MATCH fragment is found in the project name */
+function inv_bankKey($project, $banks, $default) {
+    foreach ($banks as $key => $b) {
+        foreach ($b["MATCH"] as $m) {
+            if ($m !== "" && mb_strpos($project, $m, 0, "UTF-8") !== false) return $key;
+        }
+    }
+    return $default;
+}
+
 function inv_getElement($id, $iblockId) {
     $res = CIBlockElement::GetList(array(), array("ID" => $id, "IBLOCK_ID" => $iblockId), false, false,
         array("ID", "IBLOCK_ID", "NAME"));
@@ -211,8 +294,10 @@ if (!$deal || !$elementID) {
     die("ინვოისი ვერ მოიძებნა");
 }
 
-$isGEL  = ($deal[$INV_CFG["CURRENCY_FIELD"]] == $INV_CFG["GEL_ID"]);
-$valuta = $isGEL ? "₾" : "$";
+$curCode = inv_currencyCode($deal, $INV_CFG);          // GEL / USD / EUR
+$isGEL   = ($curCode === "GEL");
+$symbols = array("GEL" => "₾", "USD" => "$", "EUR" => "€");
+$valuta  = $symbols[$curCode];
 
 // Element can be a plan row or a payment row
 $rowType = "PLAN";
@@ -318,6 +403,20 @@ if ($contact) {
 $project   = inv_uf("CRM_DEAL", $deal, $INV_CFG["PROJECT_FIELD"])  ?: $INV_CFG["PROJECT_DEFAULT"];
 $address   = inv_uf("CRM_DEAL", $deal, $INV_CFG["ADDRESS_FIELD"])  ?: $INV_CFG["ADDRESS_DEFAULT"];
 $cadastral = inv_uf("CRM_DEAL", $deal, $INV_CFG["CADASTRAL_FIELD"]);
+
+// ── Supplier + bank account by project and currency ──
+$bankKey   = inv_bankKey($project, $INV_BANKS, $INV_CFG["BANK_DEFAULT"]);
+$bankSet   = $INV_BANKS[$bankKey];
+$supplierCo = $INV_COMPANIES[$bankSet["COMPANY"]];
+$INV_SUPPLIER = array(
+    "NAME"    => $supplierCo["NAME"],
+    "CODE"    => $supplierCo["CODE"],
+    "ADDRESS" => $supplierCo["ADDRESS"],
+    "ACCOUNT" => isset($bankSet["ACCOUNTS"][$curCode]) ? $bankSet["ACCOUNTS"][$curCode] : "",
+    "SWIFT"   => $INV_BANK_INFO["SWIFT"],
+    "BANK"    => $INV_BANK_INFO["BANK"],
+);
+
 // ბინის მონაცემები: სექტორი / ბლოკი / სართული / ბინა N (empty parts are skipped)
 $aptParts = array();
 $aptTypeLabel = inv_uf("CRM_DEAL", $deal, $INV_CFG["APT_TYPE_FIELD"]);
@@ -393,6 +492,12 @@ if (isset($_GET["debug"])) {
     echo "<h3>DEAL</h3>";   inv_printArr($deal);
     if (!empty($contact)) { echo "<h3>CONTACT</h3>"; inv_printArr($contact); }
     echo "<h3>ELEMENT ($rowType)</h3>"; inv_printArr($el["PROPS"]);
+    echo "<h3>SUPPLIER / BANK</h3>"; inv_printArr(array(
+        "project"  => $project,
+        "currency" => $curCode,
+        "bank set" => $bankKey,
+        "supplier" => $INV_SUPPLIER,
+    ));
     echo "<h3>TOTALS</h3>"; inv_printArr(array(
         "invoice date"              => $invDate->format('d/m/Y'),
         "გადახდილი თანხა (row)"     => $rowPaid,
@@ -565,9 +670,11 @@ if (isset($_GET["debug"])) {
     </div>
 
     <div class="inv-supplier">
-        მიმწოდებელი: <?php echo inv_h($INV_SUPPLIER["NAME"]); ?> (ს/კ <?php echo inv_h($INV_SUPPLIER["CODE"]); ?>)<br>
+        მიმწოდებელი: <?php echo inv_h($INV_SUPPLIER["NAME"]); ?><?php echo $INV_SUPPLIER["CODE"] !== "" ? " (ს/კ " . inv_h($INV_SUPPLIER["CODE"]) . ")" : ""; ?><br>
+        <?php if ($INV_SUPPLIER["ADDRESS"] !== ""): ?>
         მისამართი: <?php echo inv_h($INV_SUPPLIER["ADDRESS"]); ?><br>
-        ანგ.N <?php echo inv_h($INV_SUPPLIER["ACCOUNT"]); ?><br>
+        <?php endif; ?>
+        ანგ.N <?php echo inv_h($INV_SUPPLIER["ACCOUNT"]); ?> (<?php echo inv_h($curCode); ?>)<br>
         კოდი <?php echo inv_h($INV_SUPPLIER["SWIFT"]); ?><br>
         <?php echo inv_h($INV_SUPPLIER["BANK"]); ?>
     </div>
