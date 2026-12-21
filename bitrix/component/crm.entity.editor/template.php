@@ -3066,3 +3066,67 @@ if (
 })();
 </script>
 <?php endif; ?>
+<?php
+// Pipeline 2 (deal_details_c_2) - only the "General" tab stays, for everyone:
+// every other tab (Products, Estimates, Automation, Workflows, Invoices, Dependencies, History, lists...)
+// and the "More" button are hidden
+$onlyMainTabCategories = [2];
+$onlyMainTabDealCategory = -1;
+if ($isDealEntity) {
+	$onlyMainTabDealCategory = $dealId > 0
+		? (int)\CCrmDeal::GetCategoryID($dealId)
+		: (int)($arParams['EXTRAS']['CATEGORY_ID'] ?? -1); // new deal: /crm/deal/details/0/?category_id=2
+}
+if (in_array($onlyMainTabDealCategory, $onlyMainTabCategories, true)):
+	$onlyMainTabScope = 'crm_scope_detail_c_deal_' . (int)$onlyMainTabDealCategory . '_';
+?>
+<style>
+/* Tab bar: every item except General (the "More" button is an item too); CSS survives re-renders */
+#<?= $onlyMainTabScope ?> > .main-buttons-item:not(#<?= $onlyMainTabScope ?>_main),
+#<?= $onlyMainTabScope ?>_more_button {
+    display: none !important;
+}
+
+/* "Payment and delivery" box under the deal amount */
+.crm-entity-widget-inner.crm-entity-widget-inner--payment {
+    display: none !important;
+}
+</style>
+<script>
+(function() {
+    if (window.__dmgOnlyMainTabBound) {
+        return;
+    }
+    window.__dmgOnlyMainTabBound = true;
+
+    var SCOPE_ID = <?= json_encode($onlyMainTabScope) ?>;
+    var MAIN_ID = SCOPE_ID + '_main';
+
+    function isBlockedTab(el) {
+        var item = el && el.closest && el.closest('.main-buttons-item');
+        return !!item && item.id !== MAIN_ID && !!item.closest('#' + SCOPE_ID);
+    }
+
+    // Capture-phase block in case a tab is still reachable (keyboard, re-render gap)
+    document.addEventListener('click', function(e) {
+        if (isBlockedTab(e.target)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+        }
+    }, true);
+
+    // If the page was opened on another tab (e.g. a link with ?active_tab=...), switch back to General
+    var tries = 0;
+    var timer = setInterval(function() {
+        var mainBtn = document.getElementById(MAIN_ID);
+        if (!mainBtn && ++tries < 20) return;
+        clearInterval(timer);
+        if (mainBtn && !mainBtn.classList.contains('main-buttons-item-active')) {
+            var link = mainBtn.querySelector('.main-buttons-item-link') || mainBtn;
+            link.click();
+        }
+    }, 300);
+})();
+</script>
+<?php endif; ?>

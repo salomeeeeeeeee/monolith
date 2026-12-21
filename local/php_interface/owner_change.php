@@ -73,13 +73,20 @@ class OwnerChange
 	const P_FLOOR = '_FTRIDL';
 	const P_NUMBER = '__6KWOWZ';
 	const P_TYPE = '__X1GCRZ';
+	/** ბინის დეტალები თაიმლაინის კომენტარისთვის (პროდუქტის თვისებები, კატალოგი 14) */
+	const P_PROJECT = '__VO9RG4';
+	const P_AREA = '__173JA5';
+	const P_LIVING_AREA = '__US58ND';
+	const P_BALCONY = '__BL1XXK';
+	const P_PRICE = '__9YCWGZ';
+	const P_PRICE_M2 = '__6ZWTER';
 
 	/**
 	 * კლიენტის ცვლილება (3 ეტაპი): ახალი კლიენტის მონაცემები After Sales დილის ველებში.
 	 * '' = ველი ჯერ არ არის (არ ინახება). კოდებს ავსებს Salome.
 	 */
 	const NEW_CLIENT_FIELDS = [
-		'fullName' => 'UF_CRM_1797500232', // სახელი და გვარი
+		'fullName' => 'UF_CRM_1797500232', // ახალი კლიენტი - CRM ელემენტის ბმული (კონტაქტი/კომპანია): იწერება „C_<კონტაქტის ID>"
 		'pid' => '',                       // პირადი ნომერი
 		'passport' => '',                  // პასპორტის ნომერი
 		'phone' => '',                     // ტელეფონი
@@ -93,6 +100,12 @@ class OwnerChange
 	/** ბიზნეს-პროცესი და მისი პარამეტრი (ტიპი: ფაილი), რომელშიც გადაეცემა დაგენერირებული დოკუმენტი */
 	const BP_TEMPLATE_ID = 113;
 	const BP_DOC_PARAM = 'ClientChangeDoc';
+	/** BP 113-ის პარამეტრი (ტიპი: ტექსტი): მოთხოვნის დეტალები - ძველი კლიენტი, ახალი კლიენტი, ბინა */
+	const BP_INFO_PARAM = 'ClientChangeInfo';
+	/** დადასტურების შემდეგ: ძველი კლიენტი დილის ამ ველში (CRM-ბმული -> C_<ID>, ტექსტური ველი -> სახელი და გვარი). '' = არ ინახება */
+	const F_OLD_CLIENT = 'UF_CRM_1797851657';
+	/** ეტაპი 3: ხელმოწერილი დოკუმენტის დაშვებული ფორმატები */
+	const SIGNED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
 
 	/** ფორმის ველები (ახალი მესაკუთრე) => წარწერა */
 	const FIELDS = [
@@ -452,6 +465,246 @@ class OwnerChange
 		return implode(', ', $parts);
 	}
 
+	/**
+	 * ბინის დეტალები თაიმლაინისთვის: პროექტი, ტიპი, ბლოკი, სართული, ნომერი, ფართები, ფასი, დილის თანხა.
+	 * დილის ველები (After Sales, ცარიელზე - გაყიდული) + პროდუქტის თვისებები.
+	 * @return string[] სტრიქონები „წარწერა: მნიშვნელობა"
+	 */
+	public static function apartmentLines(array $ctx)
+	{
+		$p = (array)($ctx['property'] ?? []);
+		$prod = [];
+		$productId = (int)(($p['productIds'] ?? [])[0] ?? 0);
+		if ($productId > 0 && Loader::includeModule('iblock'))
+		{
+			$map = ['project' => self::P_PROJECT, 'type' => self::P_TYPE, 'block' => self::P_BLOCK, 'floor' => self::P_FLOOR, 'number' => self::P_NUMBER,
+				'area' => self::P_AREA, 'living' => self::P_LIVING_AREA, 'balcony' => self::P_BALCONY, 'price' => self::P_PRICE, 'priceM2' => self::P_PRICE_M2];
+			$select = ['ID', 'IBLOCK_ID', 'NAME'];
+			foreach ($map as $code)
+			{
+				$select[] = 'PROPERTY_' . $code;
+			}
+			$row = \CIBlockElement::GetList([], ['ID' => $productId, 'CHECK_PERMISSIONS' => 'N'], false, false, $select)->Fetch();
+			if ($row)
+			{
+				$prod['name'] = trim((string)$row['NAME']);
+				foreach ($map as $k => $code)
+				{
+					$prod[$k] = trim((string)($row['PROPERTY_' . strtoupper($code) . '_VALUE'] ?? ''));
+				}
+			}
+		}
+		$val = function ($k) use ($p, $prod) {
+			$v = trim((string)($p[$k] ?? ''));
+
+			return $v !== '' ? $v : (string)($prod[$k] ?? '');
+		};
+		$num = function ($v) {
+			$v = str_replace([' ', ','], ['', '.'], (string)$v);
+
+			return is_numeric($v) ? rtrim(rtrim(number_format((float)$v, 2, '.', ','), '0'), '.') : (string)$v;
+		};
+
+		// დილის თანხა: After Sales, ცარიელზე - გაყიდული
+		$amount = '';
+		foreach ([(int)($ctx['asId'] ?? 0), (int)($ctx['saleId'] ?? 0)] as $id)
+		{
+			if ($id <= 0)
+			{
+				continue;
+			}
+			$d = \CCrmDeal::GetListEx([], ['ID' => $id, 'CHECK_PERMISSIONS' => 'N'], false, false, ['ID', 'OPPORTUNITY', 'CURRENCY_ID'])->Fetch();
+			if ($d && (float)$d['OPPORTUNITY'] > 0)
+			{
+				$amount = $num($d['OPPORTUNITY']) . ' ' . $d['CURRENCY_ID'];
+				break;
+			}
+		}
+
+		$rows = [
+			'პროექტი' => $val('project'),
+			'ტიპი' => $val('type'),
+			'ბლოკი' => $val('block'),
+			'სართული' => $val('floor'),
+			'ნომერი' => $val('number'),
+			'საერთო ფართი' => ($prod['area'] ?? '') !== '' ? $num($prod['area']) . ' მ²' : '',
+			'საცხოვრებელი ფართი' => ($prod['living'] ?? '') !== '' ? $num($prod['living']) . ' მ²' : '',
+			'აივანი' => ($prod['balcony'] ?? '') !== '' ? $num($prod['balcony']) . ' მ²' : '',
+			'კვ.მ ფასი' => ($prod['priceM2'] ?? '') !== '' ? $num($prod['priceM2']) : '',
+			'ფასი (კატალოგი)' => ($prod['price'] ?? '') !== '' ? $num($prod['price']) : '',
+			'ხელშეკრულების თანხა' => $amount,
+		];
+		$lines = [];
+		foreach ($rows as $label => $v)
+		{
+			if (trim((string)$v) !== '')
+			{
+				$lines[] = $label . ': ' . $v;
+			}
+		}
+		if ($productId > 0)
+		{
+			$lines[] = 'პროდუქტი: #' . $productId . (($prod['name'] ?? '') !== '' ? ' - ' . $prod['name'] : '');
+		}
+
+		return $lines;
+	}
+
+	/** „[B]ბინა[/B]" ბლოკი კომენტარისთვის */
+	private static function apartmentBlock(array $ctx)
+	{
+		$lines = self::apartmentLines($ctx);
+
+		return $lines ? array_merge(['[B]ბინა:[/B]'], $lines) : [];
+	}
+
+	/** კლიენტის ბლოკი: სათაური + ბმული + მონაცემები */
+	private static function clientBlock($title, $c, $note = '')
+	{
+		if (!$c)
+		{
+			return ['[B]' . $title . ':[/B] -'];
+		}
+		$id = (int)($c['id'] ?? 0);
+		$name = (string)($c['fullName'] ?? '');
+
+		return [
+			'[B]' . $title . ':[/B] ' . ($id > 0 ? '[URL=/crm/contact/details/' . $id . '/]' . $name . '[/URL]' : $name) . ($note !== '' ? ' (' . $note . ')' : ''),
+			self::ownerText($c, false),
+		];
+	}
+
+	/**
+	 * მოთხოვნაში შეყვანილი ახალი კლიენტი: კონტაქტის მონაცემები + ეტაპ 1-ში შეყვანილი (შეყვანილი უპირატესია).
+	 * კონტაქტში ეს მონაცემები იწერება მხოლოდ დადასტურების შემდეგ.
+	 */
+	private static function proposedClient($contactId, array $input)
+	{
+		$c = (int)$contactId > 0 ? self::contactData((int)$contactId) : null;
+		$c = $c ?: ['id' => (int)$contactId, 'name' => '', 'lastName' => '', 'fullName' => '', 'pid' => '', 'passport' => '', 'phone' => '', 'phones' => [],
+			'email' => '', 'emails' => [], 'birthdate' => '', 'legalAddress' => '', 'actualAddress' => ''];
+		foreach (['name', 'lastName', 'pid', 'passport', 'birthdate', 'legalAddress', 'actualAddress'] as $k)
+		{
+			$v = trim((string)($input[$k] ?? ''));
+			if ($v !== '')
+			{
+				$c[$k] = $k === 'birthdate' ? (self::dateOut($v) ?: $v) : $v;
+			}
+		}
+		$full = trim($c['name'] . ' ' . $c['lastName']);
+		if ($full !== '')
+		{
+			$c['fullName'] = $full;
+		}
+		foreach (['phone' => 'phones', 'email' => 'emails'] as $one => $many)
+		{
+			$v = trim((string)($input[$one] ?? ''));
+			if ($v !== '' && !in_array($v, (array)$c[$many], true))
+			{
+				array_unshift($c[$many], $v);
+			}
+		}
+
+		return $c;
+	}
+
+	/**
+	 * ძველი კლიენტი დილის ველში F_OLD_CLIENT. ველის ტიპი მოწმდება:
+	 *  crm (კონტაქტი/კომპანია ბმული) -> C_<ID> (მრავლობითზე ყველა ძველი კლიენტი, ერთზე - პირველი)
+	 *  სხვა (string და ა.შ.) -> „სახელი გვარი (პირადი ნომერი)", რამდენიმე - „ / "-ით
+	 * შეცდომა მხოლოდ ლოგში იწერება - კლიენტის ცვლილება ამ დროს უკვე შესრულებულია.
+	 */
+	private static function saveOldClientField(array $ctx, array $oldData, $userId)
+	{
+		$code = self::F_OLD_CLIENT;
+		if ($code === '' || !$oldData)
+		{
+			return;
+		}
+		$uf = \CUserTypeEntity::GetList([], ['ENTITY_ID' => 'CRM_DEAL', 'FIELD_NAME' => $code])->Fetch();
+		if (!$uf)
+		{
+			self::log('old client field ' . $code . ' not found on deals');
+
+			return;
+		}
+		$multiple = ($uf['MULTIPLE'] ?? 'N') === 'Y';
+		if ($uf['USER_TYPE_ID'] === 'crm')
+		{
+			$values = array_map(function ($c) {
+				return 'C_' . (int)$c['id'];
+			}, $oldData);
+			$value = $multiple ? $values : $values[0];
+		}
+		else
+		{
+			$values = array_map(function ($c) {
+				return trim($c['fullName'] . (($c['pid'] ?? '') !== '' ? ' (' . $c['pid'] . ')' : ''));
+			}, $oldData);
+			$value = $multiple ? $values : implode(' / ', $values);
+		}
+		foreach (array_unique([(int)$ctx['asId'], (int)$ctx['saleId']]) as $id)
+		{
+			if ($id <= 0)
+			{
+				continue;
+			}
+			$fields = [$code => $value];
+			$entity = new \CCrmDeal(false);
+			if (!$entity->Update($id, $fields, true, true, [
+				'CURRENT_USER' => (int)$userId,
+				'DISABLE_USER_FIELD_CHECK' => true,
+				'DISABLE_REQUIRED_USER_FIELD_CHECK' => true,
+				'REGISTER_SONET_EVENT' => false,
+			]))
+			{
+				self::log('old client field ' . $code . ' on deal ' . $id . ' failed: ' . $entity->LAST_ERROR);
+			}
+		}
+	}
+
+	/** BB-კოდის გარეშე ტექსტი BP-სთვის: [B] იშლება, [URL=..]სახელი[/URL] -> სახელი */
+	private static function plainText(array $lines)
+	{
+		$text = implode("\n", $lines);
+		$text = preg_replace('~\[URL=[^\]]*\](.*?)\[/URL\]~su', '$1', $text);
+		$text = preg_replace('~\[/?B\]~u', '', $text);
+
+		return trim(preg_replace("~\n{3,}~", "\n\n", $text));
+	}
+
+	/** კომენტარი ორივე დილზე (After Sales + გაყიდული) */
+	private static function dealComment(array $ctx, array $lines, $userId, array $contactIds = [])
+	{
+		$bindings = [];
+		foreach (array_unique([(int)($ctx['asId'] ?? 0), (int)($ctx['saleId'] ?? 0), (int)($ctx['dealId'] ?? 0)]) as $id)
+		{
+			if ($id > 0)
+			{
+				$bindings[] = ['ENTITY_TYPE_ID' => \CCrmOwnerType::Deal, 'ENTITY_ID' => $id];
+			}
+		}
+		foreach (array_unique(array_map('intval', $contactIds)) as $cid)
+		{
+			if ($cid > 0)
+			{
+				$bindings[] = ['ENTITY_TYPE_ID' => \CCrmOwnerType::Contact, 'ENTITY_ID' => $cid];
+			}
+		}
+		try
+		{
+			\Bitrix\Crm\Timeline\CommentEntry::create([
+				'TEXT' => implode("\n", $lines),
+				'AUTHOR_ID' => (int)$userId ?: 1,
+				'BINDINGS' => $bindings,
+			]);
+		}
+		catch (\Throwable $e)
+		{
+			self::log('client change comment for deal ' . (int)($ctx['dealId'] ?? $ctx['mainId'] ?? 0) . ' failed: ' . $e->getMessage());
+		}
+	}
+
 	// ================================================================ contacts
 
 	/** კონტაქტის მონაცემები (ერთი) */
@@ -726,31 +979,92 @@ class OwnerChange
 				$ctx['property']['productIds'] = $saleProp['productIds'];
 			}
 		}
+		// დილზე შენახული ახალი კლიენტი: CRM-ბმული (C_<ID>) -> კონტაქტის სახელი
 		$nameCode = self::NEW_CLIENT_FIELDS['fullName'];
-		$ctx['savedName'] = $nameCode !== '' ? trim((string)($deal[$nameCode] ?? '')) : '';
+		$ctx['savedName'] = '';
+		$ctx['savedContactId'] = 0;
+		if ($nameCode !== '')
+		{
+			foreach ((array)($deal[$nameCode] ?? []) as $v)
+			{
+				if (preg_match('/^(?:C_)?(\d+)$/i', trim((string)$v), $m))
+				{
+					$saved = self::contactData((int)$m[1]);
+					if ($saved)
+					{
+						$ctx['savedContactId'] = (int)$saved['id'];
+						$ctx['savedName'] = $saved['fullName'];
+						break;
+					}
+				}
+			}
+		}
 
 		return $ctx;
 	}
 
-	/** სესიაში: ახალი კლიენტი და დაგენერირებული დოკუმენტები ამ დილისთვის */
-	private static function &sessionSlot($dealId)
+	/** მოლოდინში ჩანაწერის DATA_JSON-ის განახლება (+ სხვა თვისებები) */
+	private static function updatePending(array $pending, array $dataPatch, array $props = [])
 	{
-		if (!isset($_SESSION['CLIENT_CHANGE']) || !is_array($_SESSION['CLIENT_CHANGE']))
-		{
-			$_SESSION['CLIENT_CHANGE'] = [];
-		}
-		$key = (int)$dealId;
-		if (!isset($_SESSION['CLIENT_CHANGE'][$key]))
-		{
-			$_SESSION['CLIENT_CHANGE'][$key] = ['contactId' => 0, 'data' => [], 'docs' => []];
-		}
+		$data = array_merge((array)$pending['DATA'], $dataPatch);
+		$props['DATA_JSON'] = json_encode($data, JSON_UNESCAPED_UNICODE);
+		self::setProps($pending['ID'], $props);
 
-		return $_SESSION['CLIENT_CHANGE'][$key];
+		return $data;
 	}
 
-	public static function sessionState($dealId)
+	/** BP ჯერ მიმდინარეობს? (b_bp_workflow_instance-ში მხოლოდ დაუსრულებელი პროცესებია) */
+	private static function workflowRunning($wfId)
 	{
-		return self::sessionSlot($dealId);
+		$wfId = trim((string)$wfId);
+		if ($wfId === '')
+		{
+			return false;
+		}
+		$conn = Application::getConnection();
+
+		return (bool)$conn->query("SELECT ID FROM b_bp_workflow_instance WHERE ID = '" . $conn->getSqlHelper()->forSql($wfId) . "'")->fetch();
+	}
+
+	/**
+	 * კლიენტის ცვლილების მდგომარეობა დილზე - ინახება „მოლოდინში" ჩანაწერში (სია owner_changes), არა სესიაში,
+	 * ამიტომ სლაიდერის დახურვის/ხელახლა გახსნის შემდეგაც ნარჩუნდება.
+	 * stage: ''         - პროცესი არ არის (ეტაპი 1)
+	 *        'client'   - ახალი კლიენტი შენახულია (ეტაპი 2)
+	 *        'document' - დოკუმენტი დაგენერირდა (ეტაპი 3; ეტაპი 1 დაბლოკილია)
+	 *        'sent'     - ხელმოწერილი დოკუმენტი აიტვირთა, BP 113 მიმდინარეობს (ყველაფერი დაბლოკილია)
+	 * BP-ის დასრულების (დადასტურება / უარყოფა / შეწყვეტა) შემდეგ ჩანაწერი აღარ არის „მოლოდინში" -> stage ''.
+	 */
+	public static function clientState($dealId)
+	{
+		$st = ['stage' => '', 'recordId' => 0, 'data' => [], 'contactId' => 0, 'docs' => [], 'signed' => null, 'wfId' => '', 'sentAt' => ''];
+		$pending = self::pendingRecord($dealId);
+		if (!$pending)
+		{
+			return $st;
+		}
+		$d = $pending['DATA'];
+		$stage = (string)($d['stage'] ?? 'client');
+		$wfId = (string)($d['wfId'] ?? ($pending['WORKFLOW_ID'] ?? ''));
+		if ($stage === 'sent' && !self::workflowRunning($wfId))
+		{
+			// BP დასრულდა PHP ბლოკის გარეშე (მაგ. უარყოფა ან შეწყვეტა) - ჩანაწერი იხურება, შეიძლება თავიდან დაწყება
+			self::updatePending($pending, ['status' => 'closed', 'closedAt' => date('d/m/Y H:i:s')]);
+			self::log('client change: deal ' . (int)$dealId . ' record ' . $pending['ID'] . ' closed (workflow ' . $wfId . ' finished)');
+
+			return $st;
+		}
+		$input = (array)($d['input'] ?? []);
+		$st['stage'] = $stage;
+		$st['recordId'] = (int)$pending['ID'];
+		$st['contactId'] = (int)($d['contactId'] ?? 0);
+		$st['data'] = ['fullName' => trim(($input['name'] ?? '') . ' ' . ($input['lastName'] ?? ''))] + $input + ['id' => $st['contactId']];
+		$st['docs'] = array_values((array)($d['docs'] ?? []));
+		$st['signed'] = $d['signed'] ?? null;
+		$st['wfId'] = $wfId;
+		$st['sentAt'] = (string)($d['sentAt'] ?? '');
+
+		return $st;
 	}
 
 	/**
@@ -769,6 +1083,12 @@ class OwnerChange
 		if (!self::canUse($userId, $ctx))
 		{
 			return ['ok' => false, 'error' => 'კლიენტის ცვლილების უფლება არ გაქვთ.'];
+		}
+		// დოკუმენტის გენერაციის შემდეგ ახალი კლიენტის შეცვლა აღარ შეიძლება, სანამ BP არ დასრულდება
+		$state = self::clientState($ctx['dealId']);
+		if (in_array($state['stage'], ['document', 'sent'], true))
+		{
+			return ['ok' => false, 'error' => 'კლიენტის ცვლილების პროცესი უკვე მიმდინარეობს (დოკუმენტი დაგენერირებულია) - ახალი კლიენტის შეცვლა შეიძლება მხოლოდ პროცესის დასრულების შემდეგ.'];
 		}
 
 		$newId = (int)($input['newContactId'] ?? 0);
@@ -838,6 +1158,11 @@ class OwnerChange
 				continue;
 			}
 			$v = (string)($values[$k] ?? '');
+			// CRM-ბმულის ველი (კონტაქტი + კომპანია) - მნიშვნელობა პრეფიქსით: C_<ID>
+			if ($k === 'fullName')
+			{
+				$v = 'C_' . (int)$newId;
+			}
 			if ($k === 'birthdate' && $v !== '')
 			{
 				$ts = MakeTimeStamp($v, 'DD/MM/YYYY');
@@ -859,11 +1184,6 @@ class OwnerChange
 					. ($created ? ' (ახალი კონტაქტი #' . $newId . ' შეიქმნა)' : '')];
 			}
 		}
-
-		$slot = &self::sessionSlot($ctx['dealId']);
-		$slot['contactId'] = $newId;
-		$slot['data'] = ['fullName' => $fullName] + $effective + ['id' => $newId];
-		$slot['docs'] = [];
 
 		// თაიმლაინი: After Sales დილზე და ახალ კონტაქტზე
 		try
@@ -887,8 +1207,12 @@ class OwnerChange
 			self::log('client change comment for deal ' . $ctx['dealId'] . ' failed: ' . $e->getMessage());
 		}
 		// მოლოდინში ჩანაწერი: BP 113 აქედან იღებს ახალ კლიენტს (finalizeClientChange)
-		$slot['pendingId'] = self::savePending($ctx, $userId, $newId, $effective, $created);
-		self::log('client change: deal ' . $ctx['dealId'] . ' new client ' . $newId . ($created ? ' (created)' : '') . ' saved by ' . $userId . ', pending record ' . $slot['pendingId']);
+		$pendingId = self::savePending($ctx, $userId, $newId, $effective, $created);
+		self::log('client change: deal ' . $ctx['dealId'] . ' new client ' . $newId . ($created ? ' (created)' : '') . ' saved by ' . $userId . ', pending record ' . $pendingId);
+		if (!$pendingId)
+		{
+			return ['ok' => false, 'error' => 'ჩანაწერი სიაში ვერ შეინახა (სია owner_changes).'];
+		}
 
 		return ['ok' => true, 'contactId' => $newId, 'fullName' => $fullName, 'created' => $created];
 	}
@@ -917,24 +1241,62 @@ class OwnerChange
 		return [$meta];
 	}
 
-	/** ეტაპი 2: დაგენერირებული ფაილი (b_file ID) ამ დილის სესიაში */
+	/** ეტაპი 2: დაგენერირებული ფაილი (b_file ID) -> მოლოდინში ჩანაწერში; მდგომარეობა „document" (ეტაპი 1 იბლოკება) */
 	public static function rememberDoc($dealId, $fileId, $name)
 	{
-		$slot = &self::sessionSlot($dealId);
-		$slot['docs'][(int)$fileId] = (string)$name;
-		$slot['lastDoc'] = (int)$fileId;
+		$pending = self::pendingRecord($dealId);
+		if (!$pending)
+		{
+			return;
+		}
+		$docs = array_values((array)($pending['DATA']['docs'] ?? []));
+		$docs[] = ['fileId' => (int)$fileId, 'name' => (string)$name, 'at' => date('d/m/Y H:i')];
+		self::updatePending($pending, ['docs' => $docs, 'stage' => 'document']);
 	}
 
+	/** ფაილი ამ დილის პროცესს ეკუთვნის? (დაგენერირებული ან ატვირთული ხელმოწერილი) */
 	public static function docAllowed($dealId, $fileId)
 	{
-		$slot = self::sessionSlot($dealId);
+		$fileId = (int)$fileId;
+		if ($fileId <= 0)
+		{
+			return false;
+		}
+		$st = self::clientState($dealId);
+		foreach ($st['docs'] as $doc)
+		{
+			if ((int)$doc['fileId'] === $fileId)
+			{
+				return true;
+			}
+		}
 
-		return (int)$fileId > 0 && isset($slot['docs'][(int)$fileId]);
+		return $st['signed'] && (int)$st['signed']['fileId'] === $fileId;
 	}
 
-	/** ეტაპი 3: BP 113 After Sales დილზე, პარამეტრი BP_DOC_PARAM = დოკუმენტის ფაილი */
-	public static function startClientWorkflow($dealId, $userId, $fileId)
+	/** ფაილის სახელი პროცესიდან (ჩამოტვირთვისთვის) */
+	public static function docName($dealId, $fileId)
 	{
+		$st = self::clientState($dealId);
+		foreach (array_merge($st['docs'], $st['signed'] ? [$st['signed']] : []) as $doc)
+		{
+			if ((int)$doc['fileId'] === (int)$fileId)
+			{
+				return (string)$doc['name'];
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * ეტაპი 3: ხელმოწერილი დოკუმენტის ატვირთვა + BP 113 After Sales დილზე, პარამეტრი BP_DOC_PARAM = ატვირთული ფაილი.
+	 * @param array $file $_FILES['signed']
+	 * @param bool $confirmed მომხმარებელმა დაადასტურა, რომ დოკუმენტი ხელმოწერილია
+	 */
+	public static function startClientWorkflow($dealId, $userId, array $file, $confirmed)
+	{
+		$userId = (int)$userId;
 		$ctx = self::clientContext($dealId);
 		if ($ctx['error'] !== '')
 		{
@@ -944,19 +1306,105 @@ class OwnerChange
 		{
 			return ['ok' => false, 'error' => 'უფლება არ გაქვთ.'];
 		}
-		if (!self::docAllowed($ctx['dealId'], $fileId))
+		$st = self::clientState($ctx['dealId']);
+		if ($st['stage'] === 'sent')
 		{
-			return ['ok' => false, 'error' => 'ჯერ დააგენერირეთ დოკუმენტი (ეტაპი 2).'];
+			return ['ok' => false, 'error' => 'მოთხოვნა უკვე გაგზავნილია და ელოდება ბიზნეს-პროცესს.'];
 		}
+		if ($st['stage'] !== 'document')
+		{
+			return ['ok' => false, 'error' => 'ჯერ დააგენერირეთ და ჩამოტვირთეთ დოკუმენტი (ეტაპი 2).'];
+		}
+		if (!$confirmed)
+		{
+			return ['ok' => false, 'error' => 'დაადასტურეთ, რომ ატვირთული დოკუმენტი ხელმოწერილია.'];
+		}
+
+		// ხელმოწერილი ფაილი
+		$err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+		if ($err === UPLOAD_ERR_NO_FILE || empty($file['tmp_name']))
+		{
+			return ['ok' => false, 'error' => 'ატვირთეთ ხელმოწერილი დოკუმენტი.'];
+		}
+		if ($err !== UPLOAD_ERR_OK)
+		{
+			return ['ok' => false, 'error' => 'ფაილი ვერ აიტვირთა (შეცდომა ' . $err . ').'];
+		}
+		if ((int)$file['size'] > self::MAX_FILE_SIZE)
+		{
+			return ['ok' => false, 'error' => 'ფაილი 25 MB-ზე დიდია.'];
+		}
+		$name = (string)$file['name'];
+		$ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+		if (!in_array($ext, self::SIGNED_EXTENSIONS, true))
+		{
+			return ['ok' => false, 'error' => 'დაშვებულია მხოლოდ: ' . implode(', ', self::SIGNED_EXTENSIONS) . '.'];
+		}
+		$fileId = (int)\CFile::SaveFile([
+			'name' => $name,
+			'size' => (int)$file['size'],
+			'tmp_name' => (string)$file['tmp_name'],
+			'type' => (string)$file['type'],
+			'MODULE_ID' => 'crm',
+		], 'client_change');
+		if ($fileId <= 0)
+		{
+			return ['ok' => false, 'error' => 'ფაილი ვერ შეინახა.'];
+		}
+
 		if (!Loader::includeModule('bizproc'))
 		{
+			\CFile::Delete($fileId);
+
 			return ['ok' => false, 'error' => 'ბიზნეს-პროცესების მოდული არ არის ჩართული.'];
 		}
+		// სანამ BP გაეშვება: ჩანაწერი -> „sent" (BP შეიძლება მაშინვე დასრულდეს და ჩანაწერი დახუროს)
+		$pending = self::pendingRecord($ctx['dealId']);
+		$signed = ['fileId' => $fileId, 'name' => $name, 'at' => date('d/m/Y H:i')];
+		if ($pending)
+		{
+			$fileArr = \CFile::MakeFileArray($fileId);
+			$props = [];
+			if ($fileArr)
+			{
+				$fileArr['name'] = $name;
+				$fileArr['MODULE_ID'] = 'iblock';
+				$props['FILES'] = ['n0' => ['VALUE' => $fileArr, 'DESCRIPTION' => 'ხელმოწერილი']];
+			}
+			self::updatePending($pending, ['stage' => 'sent', 'signed' => $signed, 'sentAt' => date('d/m/Y H:i'), 'sentBy' => $userId], $props);
+		}
+
+		// დეტალები: ძველი კლიენტი, ახალი კლიენტი, ბინა -> BP პარამეტრი ClientChangeInfo და თაიმლაინი
+		$pendingNow = self::pendingRecord($ctx['dealId']);
+		$input = (array)(($pendingNow['DATA']['input'] ?? null) ?: ($st['data'] ?? []));
+		$newClient = self::proposedClient($st['contactId'], $input);
+		$created = !empty($pendingNow['DATA']['created']);
+		$lines = ['[B]კლიენტის ცვლილება - მოთხოვნა გაიგზავნა[/B]', 'თარიღი: ' . date('d/m/Y H:i'), ''];
+		foreach ($ctx['owners'] as $i => $c)
+		{
+			$lines = array_merge($lines, self::clientBlock('ძველი კლიენტი' . (count($ctx['owners']) > 1 ? ' ' . ($i + 1) : ''), $c), ['']);
+		}
+		$lines = array_merge($lines, self::clientBlock('ახალი კლიენტი', $newClient, $created ? 'ახალი კონტაქტი' : ''), ['']);
+		$apt = self::apartmentBlock($ctx);
+		if ($apt)
+		{
+			$lines = array_merge($lines, $apt, ['']);
+		}
+		$dealLinks = ['After Sales დილი #' . $ctx['dealId']];
+		if ($ctx['saleId'])
+		{
+			$dealLinks[] = 'გაყიდული დილი #' . $ctx['saleId'];
+		}
+		$lines[] = 'დილი: ' . implode(', ', $dealLinks) . ' (' . self::BASE_URL . '/crm/deal/details/' . $ctx['dealId'] . '/)';
+		$lines[] = 'გაგზავნა: ' . self::userName($userId);
+		$infoText = self::plainText($lines);
+		$lines[] = 'ხელმოწერილი დოკუმენტი: [URL=' . self::BASE_URL . \CFile::GetPath($fileId) . ']' . $name . '[/URL]';
+
 		$errors = [];
 		$wfId = \CBPDocument::StartWorkflow(
 			self::BP_TEMPLATE_ID,
 			['crm', 'CCrmDocumentDeal', 'DEAL_' . $ctx['dealId']],
-			[self::BP_DOC_PARAM => (int)$fileId, \CBPDocument::PARAM_TAGRET_USER => 'user_' . (int)$userId],
+			[self::BP_DOC_PARAM => $fileId, self::BP_INFO_PARAM => $infoText, \CBPDocument::PARAM_TAGRET_USER => 'user_' . $userId],
 			$errors
 		);
 		if (!$wfId)
@@ -967,26 +1415,28 @@ class OwnerChange
 				$msgs[] = is_array($e) ? ($e['message'] ?? json_encode($e, JSON_UNESCAPED_UNICODE)) : (string)$e;
 			}
 			self::log('client change BP ' . self::BP_TEMPLATE_ID . ' for deal ' . $ctx['dealId'] . ' failed: ' . implode('; ', $msgs));
+			// უკან: ეტაპი 3 (ხელახლა ატვირთვა)
+			$pending = self::pendingRecord($ctx['dealId']);
+			if ($pending)
+			{
+				self::updatePending($pending, ['stage' => 'document', 'signed' => null, 'sentAt' => '']);
+			}
+			\CFile::Delete($fileId);
 
 			return ['ok' => false, 'error' => 'ბიზნეს-პროცესი ვერ გაეშვა: ' . ($msgs ? implode('; ', $msgs) : 'უცნობი შეცდომა')];
 		}
+		// ჩანაწერი ჯერ კიდევ მოლოდინშია (BP-მ თუ უკვე დაასრულა, აღარ ვეხებით)
 		$pending = self::pendingRecord($ctx['dealId']);
 		if ($pending)
 		{
-			$fileArr = \CFile::MakeFileArray((int)$fileId);
-			$props = ['WORKFLOW_ID' => (string)$wfId];
-			if ($fileArr)
-			{
-				$info = \CFile::GetFileArray((int)$fileId);
-				$fileArr['name'] = $info['ORIGINAL_NAME'] ?? $fileArr['name'];
-				$fileArr['MODULE_ID'] = 'iblock';
-				$props['FILES'] = ['n0' => ['VALUE' => $fileArr, 'DESCRIPTION' => '']];
-			}
-			self::setProps($pending['ID'], $props);
+			self::updatePending($pending, ['wfId' => (string)$wfId], ['WORKFLOW_ID' => (string)$wfId]);
 		}
-		self::log('client change BP ' . self::BP_TEMPLATE_ID . ' started on deal ' . $ctx['dealId'] . ' by ' . (int)$userId . ', file ' . (int)$fileId . ', wf ' . $wfId);
+		// თაიმლაინი (იგივე დეტალები + BP ID)
+		$lines[] = 'ბიზნეს-პროცესი #' . self::BP_TEMPLATE_ID . ' - ელოდება დადასტურებას';
+		self::dealComment($ctx, $lines, $userId);
+		self::log('client change BP ' . self::BP_TEMPLATE_ID . ' started on deal ' . $ctx['dealId'] . ' by ' . $userId . ', signed file ' . $fileId . ', wf ' . $wfId);
 
-		return ['ok' => true, 'workflowId' => (string)$wfId];
+		return ['ok' => true, 'workflowId' => (string)$wfId, 'fileName' => $name];
 	}
 
 	// ================================================================ client change: მოლოდინში ჩანაწერი + დასრულება (BP 113)
@@ -1021,7 +1471,8 @@ class OwnerChange
 			return 0;
 		}
 		$newData = self::contactData($newId);
-		$data = ['status' => 'pending', 'mode' => 'client', 'contactId' => (int)$newId, 'input' => $input, 'created' => (bool)$created, 'new' => $newData];
+		$data = ['status' => 'pending', 'stage' => 'client', 'mode' => 'client', 'contactId' => (int)$newId, 'input' => $input, 'created' => (bool)$created,
+			'new' => $newData, 'docs' => [], 'signed' => null];
 		$props = [
 			'DEAL' => $ctx['dealId'],
 			'DEAL_ID' => $ctx['saleId'],
@@ -1125,6 +1576,9 @@ class OwnerChange
 			return ['ok' => false, 'error' => 'კლიენტი ვერ შეიცვალა: ' . $e->getMessage()];
 		}
 
+		// 2.1 ძველი კლიენტი -> დილის ველი F_OLD_CLIENT (After Sales + გაყიდული)
+		self::saveOldClientField($ctx, $oldData, $userId);
+
 		// 3. ჩანაწერი -> შესრულებულია
 		$newData = self::contactData($newId);
 		$changeDate = date('d/m/Y');
@@ -1139,6 +1593,9 @@ class OwnerChange
 			'contactChanges' => $contactChanges,
 			'property' => $ctx['property'],
 			'applied' => $applied,
+			'docs' => $d['docs'] ?? [],
+			'signed' => $d['signed'] ?? null,
+			'wfId' => $d['wfId'] ?? '',
 		];
 		$names = implode(' / ', array_column($oldData, 'fullName'));
 		self::$internalWrite = true;
@@ -1167,11 +1624,52 @@ class OwnerChange
 			'newData' => $newData,
 			'created' => !empty($d['created']),
 			'contactChanges' => $contactChanges,
+			'signed' => $d['signed'] ?? null,
 		];
 		self::addComment($ctx, $oldData, $base, $applied, (int)$pending['ID'], []);
 		self::log('client change finalized: deal ' . $dealId . ' (sale ' . $ctx['saleId'] . '): ' . implode(',', $oldIds) . ' -> ' . $newId . ', record ' . $pending['ID']);
 
 		return ['ok' => true, 'error' => '', 'contactId' => $newId, 'elementId' => (int)$pending['ID']];
+	}
+
+	/**
+	 * ბიზნეს-პროცესიდან (BP 113, უარყოფის შტო, „PHP კოდი"): კლიენტის ცვლილება უარყოფილია.
+	 * კონტაქტები არ იცვლება; ჩანაწერი იხურება და შემდეგ პოპაპი ისევ პირველი ეტაპიდან იწყება.
+	 */
+	public static function rejectClientChange($dealId, $userId = 1, $comment = '')
+	{
+		$dealId = (int)$dealId;
+		$userId = (int)$userId ?: 1;
+		$pending = self::pendingRecord($dealId);
+		if (!$pending)
+		{
+			return ['ok' => false, 'error' => 'დილზე #' . $dealId . ' კლიენტის ცვლილების მოლოდინში ჩანაწერი ვერ მოიძებნა.'];
+		}
+		$comment = self::cleanText($comment, 2000);
+		self::updatePending($pending, ['status' => 'rejected', 'rejectedAt' => date('d/m/Y H:i:s'), 'rejectedBy' => $userId, 'rejectComment' => $comment]);
+		$ctx = self::clientContext($dealId);
+		$newClient = self::proposedClient((int)($pending['DATA']['contactId'] ?? 0), (array)($pending['DATA']['input'] ?? []));
+		$lines = ['[B]კლიენტის ცვლილება უარყოფილია[/B] - კლიენტი არ შეიცვალა', 'თარიღი: ' . date('d/m/Y H:i'), ''];
+		$owners = $ctx['error'] === '' ? $ctx['owners'] : [];
+		foreach ($owners as $i => $c)
+		{
+			$lines = array_merge($lines, self::clientBlock('მიმდინარე კლიენტი (რჩება)' . (count($owners) > 1 ? ' ' . ($i + 1) : ''), $c), ['']);
+		}
+		$lines = array_merge($lines, self::clientBlock('შემოთავაზებული ახალი კლიენტი', $newClient), ['']);
+		$apt = $ctx['error'] === '' ? self::apartmentBlock($ctx) : [];
+		if ($apt)
+		{
+			$lines = array_merge($lines, $apt, ['']);
+		}
+		$lines[] = 'უარყო: ' . self::userName($userId);
+		if ($comment !== '')
+		{
+			$lines[] = 'კომენტარი: ' . $comment;
+		}
+		self::dealComment($ctx['error'] === '' ? $ctx : ['dealId' => $dealId], $lines, $userId);
+		self::log('client change rejected: deal ' . $dealId . ', record ' . $pending['ID'] . ' by ' . $userId);
+
+		return ['ok' => true, 'error' => ''];
 	}
 
 	// ================================================================ change
@@ -1783,6 +2281,11 @@ class OwnerChange
 		$lines = ['[B]' . $L['changed'] . '[/B]' . ($propText !== '' ? ' - ' . $propText : '')];
 		$lines[] = 'ცვლილების თარიღი: ' . $base['changeDate'];
 		$lines[] = '';
+		$apt = self::apartmentBlock($ctx);
+		if ($apt)
+		{
+			$lines = array_merge($lines, $apt, ['']);
+		}
 		foreach ($oldData as $i => $c)
 		{
 			$lines[] = '[B]' . $L['old'] . (count($oldData) > 1 ? ' ' . ($i + 1) : '') . ':[/B] [URL=/crm/contact/details/' . $c['id'] . '/]' . $c['fullName'] . '[/URL]';
@@ -1812,6 +2315,10 @@ class OwnerChange
 			$dealLinks[] = 'After Sales დილი [URL=/crm/deal/details/' . $ctx['asId'] . '/]#' . $ctx['asId'] . '[/URL]';
 		}
 		$lines[] = 'შეიცვალა: ' . implode(', ', $dealLinks) . '. ძველი კონტაქტი სისტემაში რჩება.';
+		if (!empty($base['signed']['fileId']))
+		{
+			$lines[] = 'ხელმოწერილი დოკუმენტი: [URL=' . self::BASE_URL . \CFile::GetPath((int)$base['signed']['fileId']) . ']' . ($base['signed']['name'] ?? 'ფაილი') . '[/URL]';
+		}
 		$lines[] = 'შეცვალა: ' . self::userName($base['userId']);
 		if ($elementId)
 		{
@@ -2232,8 +2739,8 @@ class OwnerChange
 		$lines[] = 'პირადი ნომერი / პასპორტი: ' . self::documentText($c);
 		$lines[] = 'ტელეფონი: ' . ($c['phones'] ? implode(', ', $c['phones']) : '-');
 		$lines[] = 'ელფოსტა: ' . ($c['emails'] ? implode(', ', $c['emails']) : '-');
-		$lines[] = 'დაბადების თარიღი: ' . ($c['birthdate'] !== '' ? $c['birthdate'] : '-');
-		$lines[] = 'მისამართი: ' . ($address !== '' ? $address : '-');
+		// $lines[] = 'დაბადების თარიღი: ' . ($c['birthdate'] !== '' ? $c['birthdate'] : '-');
+		// $lines[] = 'მისამართი: ' . ($address !== '' ? $address : '-');
 
 		return implode("\n", $lines);
 	}
