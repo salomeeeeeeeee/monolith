@@ -23,7 +23,7 @@ $INV_CFG = array(
     "EUR_ID"          => 0,                        // enum ID meaning EUR (0 => detected from the enum text: EUR / € / ევრო)
 
     // Deal fields
-    "PROJECT_FIELD"   => "",   // project name field — ALSO decides which bank account is printed (see $INV_BANKS)
+    "PROJECT_FIELD"   => "UF_CRM_1779277729207",   // project (Dighomi / Ethno city / Green city / New Depo) — ALSO decides the bank account (see $INV_BANKS)
     "ADDRESS_FIELD"   => "",   // property address
     "CADASTRAL_FIELD" => "UF_CRM_1782206163787",   // ს/კ (cadastral code)
     "APARTMENT_FIELD" => "",                       // (unused — apartment data is built from the 4 fields below)
@@ -86,7 +86,7 @@ $INV_BANK_INFO = array(
 // MATCH = text fragments searched in the deal's project name (first match wins, checked top to bottom).
 $INV_BANKS = array(
     "DIGOMI" => array(
-        "MATCH"    => array("დიღომ"),
+        "MATCH"    => array("Dighomi", "დიღომ"),
         "COMPANY"  => "MONOLITH",
         "ACCOUNTS" => array(
             "GEL" => "GE93BG0000000580627459",
@@ -95,7 +95,7 @@ $INV_BANKS = array(
         ),
     ),
     "ETHNO" => array(
-        "MATCH"    => array("ეთნო"),
+        "MATCH"    => array("Ethno", "ეთნო"),
         "COMPANY"  => "MONOLITH",
         "ACCOUNTS" => array(
             "GEL" => "GE19BG0000000553216688",
@@ -104,7 +104,7 @@ $INV_BANKS = array(
         ),
     ),
     "GULI" => array(
-        "MATCH"    => array("გული"),
+        "MATCH"    => array("Green city", "გული"),
         "COMPANY"  => "MONOLITH",
         "ACCOUNTS" => array(
             "GEL" => "GE21BG0000000541155187",
@@ -113,7 +113,7 @@ $INV_BANKS = array(
         ),
     ),
     "NEWDEPO" => array(
-        "MATCH"    => array("ნიუ დეპო", "დეპო"),
+        "MATCH"    => array("New Depo", "ნიუ დეპო", "დეპო"),
         "COMPANY"  => "NEWDEPO",
         "ACCOUNTS" => array(
             "GEL" => "GE82BG0000000482087200",
@@ -228,7 +228,7 @@ function inv_currencyCode($deal, $cfg) {
 function inv_bankKey($project, $banks, $default) {
     foreach ($banks as $key => $b) {
         foreach ($b["MATCH"] as $m) {
-            if ($m !== "" && mb_strpos($project, $m, 0, "UTF-8") !== false) return $key;
+            if ($m !== "" && mb_stripos($project, $m, 0, "UTF-8") !== false) return $key;   // case-insensitive
         }
     }
     return $default;
