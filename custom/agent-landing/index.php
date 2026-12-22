@@ -641,6 +641,31 @@ $apiUrl  = '/rest/public/addAgentLead.php';
       const idInput = document.getElementById('clientIdNumber');
       const idTypeInputs = Array.from(form.querySelectorAll('input[name="id_type"]'));
 
+      // ფორმის ერთი შევსების ID: დაკავებულ ნომერზე სერვერი ერთ ჩანაწერს წერს სიაში
+      // "აგენტის ფორმა - დაბლოკილი ნომრები" და გაგზავნის ცდისას იმავეს ავსებს
+      let attemptId = newAttemptId();
+
+      function newAttemptId() {
+        const bytes = new Uint8Array(12);
+        if (window.crypto && window.crypto.getRandomValues) {
+          window.crypto.getRandomValues(bytes);
+        } else {
+          for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        }
+        return Array.from(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      }
+
+      // ფორმაში ამ წამს ჩაწერილი მონაცემები - დაბლოკილი ნომრის ჩანაწერისთვის
+      function formContext() {
+        return {
+          attempt_id: attemptId,
+          client_name: document.getElementById('clientName').value.trim(),
+          agency: agencyInput.value.trim(),
+          agent: agentInput.value.trim(),
+          agency_comment: document.getElementById('agencyComment').value.trim()
+        };
+      }
+
       // ── პირადი ნომერი / პასპორტი ─────────────────────────────────────────
       // პირადი ნომერი: 11 ციფრი; პასპორტი: 5-20 ლათინური ასო ან ციფრი (იგივე წესი სერვერზე)
 
@@ -1056,7 +1081,7 @@ $apiUrl  = '/rest/public/addAgentLead.php';
           const response = await fetch(API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json; charset=utf-8' },
-            body: JSON.stringify({ check_only: true, phones: [phone] })
+            body: JSON.stringify(Object.assign(formContext(), { check_only: true, phones: [phone] }))
           });
           const data = await response.json();
           if (phoneKey(rowPhone(row)) !== key) return;
@@ -1115,6 +1140,12 @@ $apiUrl  = '/rest/public/addAgentLead.php';
           return;
         }
         if (busyRow) {
+          // დილი არ იქმნება; სერვერი მხოლოდ ავსებს დაბლოკილი ნომრის ჩანაწერს (სააგენტო, კომენტარი)
+          fetch(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify(Object.assign(formContext(), { check_only: true, blocked_submit: true, phones: phones }))
+          }).catch(function () {});
           showStatus('err', 'ნომერი ' + localDigits(busyRow) + ' უკვე დამუშავებაშია - დილის რეგისტრაცია შეუძლებელია.');
           busyRow.querySelector('input[type="tel"]').focus();
           return;
@@ -1152,6 +1183,7 @@ $apiUrl  = '/rest/public/addAgentLead.php';
           showStatus('ok', 'დილი შეიქმნა წარმატებით' + (data.dealId ? ' (#' + data.dealId + ')' : '') + '.');
           closeCountryMenu();
           form.reset();
+          attemptId = newAttemptId();
           syncIdType();
           phonesList.innerHTML = '';
           createPhoneRow();

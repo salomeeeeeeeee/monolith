@@ -31,6 +31,19 @@ const F_MESSAGES        = "UF_CRM_1785332399202";
 const F_CREATED_AT      = "UF_CRM_1780473089474"; // date
 const F_CONVERSATION_ID = "UF_CRM_1785332437403";
 
+// AI Human: AI-მ საუბარი ოპერატორს გადასცა ("type": "handoff"). ველებს და წყაროს ქმნის custom/setup/dailoHandoff.php
+const HANDOFF_SOURCE_ID  = "UC_AI_HUMAN";             // წყარო "AI Human": დილი გადაცემიდან შეიქმნა, ლიდი ჯერ არ მოსულა
+const F_HANDOFF_STATUS   = "UF_CRM_HANDOFF_STATUS";   // სია; მნიშვნელობის XML_ID = Dailo-ს სტატუსი
+const F_HANDOFF_URL      = "UF_CRM_HANDOFF_URL";      // მიმოწერის ბმული (ბარათის ღილაკი "მიმოწერის გაგრძელება")
+const F_HANDOFF_REASON   = "UF_CRM_HANDOFF_REASON";
+const F_HANDOFF_AT       = "UF_CRM_HANDOFF_AT";       // datetime
+const F_HANDOFF_ANSWERED = "UF_CRM_HANDOFF_ANSWERED"; // ვინ და როდის უპასუხა
+const F_HANDOFF_CHANNEL  = "UF_CRM_HANDOFF_CHANNEL";  // არხი + კლიენტის ID ამ არხზე
+const F_HANDOFF_ID       = "UF_CRM_HANDOFF_ID";       // ბოლო გადაცემის ID
+const HANDOFF_STATUSES   = ['waiting', 'answered', 'returned_to_ai'];
+
+const LEAD_DISTRIBUTION_BP_ID = 86; // დაილოს გადანაწილების პროცესი
+
 $SOURCE_ID_MAP = [
     "facebook"      => "REPEAT_SALE",
     "fb"            => "REPEAT_SALE",
@@ -357,6 +370,450 @@ function leadSyncContactAssignedToDeal($dealId, $contactId, $syncContact)
     return $dealAssignedById;
 }
 
+// ── Handoff: AI-მ საუბარი ოპერატორს გადასცა ─────────────────────────────
+// მოთხოვნა "type": "handoff". თუ ამ საუბრის დილი უკვე არის (conversation_id), ინფორმაცია მას ემატება და
+// პასუხისმგებელს ეცნობება; თუ არა - იქმნება დილი წყაროთი "AI Human" და რიგითობით ნაწილდება (BP 86).
+// სტატუსის ცვლილება (answered / returned_to_ai) იმავე handoff_id-ით მოდის და მხოლოდ ველებს ანახლებს.
+
+/** სტატუსის ველის მნიშვნელობები: Dailo-ს სტატუსი (XML_ID) => სიის მნიშვნელობის ID */
+function handoffStatusEnumMap()
+{
+    static $map = null;
+    if ($map !== null) {
+        return $map;
+    }
+
+    $map = [];
+    $field = CUserTypeEntity::GetList([], ['ENTITY_ID' => 'CRM_DEAL', 'FIELD_NAME' => F_HANDOFF_STATUS])->Fetch();
+    if ($field) {
+        $enum = new CUserFieldEnum();
+        $res = $enum->GetList(['SORT' => 'ASC'], ['USER_FIELD_ID' => (int)$field['ID']]);
+        while ($row = $res->Fetch()) {
+            $map[(string)$row['XML_ID']] = (int)$row['ID'];
+        }
+    }
+    return $map;
+}
+
+function handoffTimestamp($value)
+{
+    if ($value === '' || $value === null) {
+        return 0;
+    }
+    if (is_numeric($value)) {
+        $timestamp = (int)$value;
+        // მილიწამები
+        return $timestamp > 9999999999 ? (int)($timestamp / 1000) : $timestamp;
+    }
+    return (int)strtotime((string)$value);
+}
+
+/** თარიღი და დრო დილის datetime ველის ფორმატში; '' - თუ ვერ წაიკითხა */
+function handoffFormatDateTime($value)
+{
+    $timestamp = handoffTimestamp($value);
+    return $timestamp > 0 ? ConvertTimeStamp($timestamp, 'FULL') : '';
+}
+
+/** ბმული ბარათის ღილაკისთვის: მხოლოდ http(s) */
+function handoffCleanUrl($url)
+{
+    $url = trim((string)$url);
+    return preg_match('#^https?://[^\s<>"\']+$#i', $url) ? $url : '';
+}
+
+/** დილი ამ საუბრისთვის: ჯერ conversation_id-ით, მერე handoff_id-ით */
+function handoffFindDeal($conversationId, $handoffId)
+{
+    $select = [
+        'ID', 'TITLE', 'STAGE_ID', 'ASSIGNED_BY_ID', 'SOURCE_ID', F_MESSAGES, F_CONVERSATION_ID,
+        F_HANDOFF_STATUS, F_HANDOFF_URL, F_HANDOFF_REASON, F_HANDOFF_AT, F_HANDOFF_ANSWERED, F_HANDOFF_CHANNEL, F_HANDOFF_ID,
+    ];
+
+    $filters = [];
+    if ($conversationId !== '') {
+        $filters[] = [F_CONVERSATION_ID => $conversationId];
+    }
+    if ($handoffId !== '') {
+        $filters[] = [F_HANDOFF_ID => $handoffId];
+    }
+
+    foreach ($filters as $filter) {
+        $deal = CCrmDeal::GetListEx(
+            ['ID' => 'DESC'],
+            $filter + ['CHECK_PERMISSIONS' => 'N'],
+            false,
+            ['nTopCount' => 1],
+            $select
+        )->Fetch();
+        if ($deal) {
+            return $deal;
+        }
+    }
+    return null;
+}
+
+/**
+ * კონტაქტი გადაცემული საუბრისთვის: ნომრით ვეძებთ; თუ არ არის - ვქმნით (ნომრით ან მეილით).
+ * ნომერიც და მეილიც ცარიელია - დილი კონტაქტის გარეშე იქმნება (სახელი სათაურშია, კლიენტთან კავშირი მიმოწერის ბმულით).
+ */
+function handoffResolveContact($phone, $email, $firstName, $lastName, &$created)
+{
+    $created = false;
+
+    if ($phone !== '') {
+        $contactId = leadFindContactByPhone($phone);
+        if ($contactId > 0) {
+            return $contactId;
+        }
+    } elseif ($email === '') {
+        return 0;
+    }
+
+    // კონტაქტს სახელი ან გვარი სავალდებულოდ სჭირდება
+    if ($firstName === '' && $lastName === '') {
+        $firstName = $phone !== '' ? $phone : $email;
+    }
+
+    $fields = [
+        'NAME'           => $firstName,
+        'LAST_NAME'      => $lastName,
+        'ASSIGNED_BY_ID' => LEAD_ASSIGNED_BY_ID,
+        'OPENED'         => 'Y',
+        'FM'             => [],
+    ];
+    if ($phone !== '') {
+        $fields['FM']['PHONE'] = ['n0' => ['VALUE' => $phone, 'VALUE_TYPE' => 'WORK']];
+    }
+    if ($email !== '') {
+        $fields['FM']['EMAIL'] = ['n0' => ['VALUE' => $email, 'VALUE_TYPE' => 'WORK']];
+    }
+
+    $contact = new CCrmContact(false);
+    $contactId = (int)$contact->Add($fields, true, [
+        'DISABLE_USER_FIELD_CHECK' => true,
+        'REGISTER_SONET_EVENT'     => true,
+        'CURRENT_USER'             => LEAD_ASSIGNED_BY_ID,
+    ]);
+
+    if ($contactId > 0) {
+        $created = true;
+    }
+    return $contactId > 0 ? $contactId : 0;
+}
+
+/** დილის პასუხისმგებელს ეცნობება, რომ კლიენტი ოპერატორის პასუხს ელოდება */
+function handoffNotifyAssigned($dealId, $assignedById, $reason)
+{
+    if ((int)$assignedById <= 0 || (int)$assignedById === LEAD_ASSIGNED_BY_ID || !CModule::IncludeModule('im')) {
+        return false;
+    }
+
+    $text = 'კლიენტი ოპერატორის პასუხს ელოდება: AI-მ საუბარი გადმოგცათ.';
+    $reason = trim(str_replace(['[', ']'], ['(', ')'], (string)$reason));
+    if ($reason !== '') {
+        $text .= ' მიზეზი: ' . mb_substr($reason, 0, 200) . '.';
+    }
+
+    try {
+        CIMNotify::Add([
+            'TO_USER_ID'     => (int)$assignedById,
+            'FROM_USER_ID'   => 0,
+            'NOTIFY_TYPE'    => IM_NOTIFY_SYSTEM,
+            'NOTIFY_MODULE'  => 'crm',
+            'NOTIFY_EVENT'   => 'changeAssignedBy',
+            'NOTIFY_TAG'     => 'DAILO_HANDOFF|DEAL|' . (int)$dealId . '|' . time(),
+            'NOTIFY_MESSAGE' => $text . ' [url=/crm/deal/details/' . (int)$dealId . '/]დილი #' . (int)$dealId . '[/url]',
+        ]);
+        return true;
+    } catch (\Throwable $e) {
+        // შეტყობინების შეცდომამ პასუხი არ უნდა ჩააგდოს
+        return false;
+    }
+}
+
+/** აბრუნებს [პასუხი, HTTP კოდი, შექმნილი დილის ID ან null] */
+function handoffHandle(array $input)
+{
+    $lead = (isset($input['lead']) && is_array($input['lead'])) ? $input['lead'] : [];
+
+    // გადაცემის ველები მხოლოდ მოთხოვნის ზედა დონიდან; კლიენტის ველები - ცარიელი თუა, "lead"-იდან
+    $top = static function (array $keys) use ($input) {
+        $value = leadPickValue($input, $keys);
+        return is_array($value) ? '' : $value;
+    };
+    $any = static function (array $keys) use ($input, $lead) {
+        foreach ([$input, $lead] as $source) {
+            $value = leadPickValue($source, $keys);
+            if (!is_array($value) && $value !== '') {
+                return $value;
+            }
+        }
+        return '';
+    };
+
+    $handoffId      = $top(['handoff_id', 'handoffId']);
+    $conversationId = $any(['conversation_id', 'conversationId']);
+    $channel        = $top(['channel']);
+    if ($channel === '') {
+        $channel = $any(['source_type', 'sourceType']);
+    }
+    $firstName  = $any(['first_name', 'firstName', 'name']);
+    $lastName   = $any(['last_name', 'lastName', 'surname']);
+    $phone      = leadNormalizePhone($any(['phone_number', 'phoneNumber', 'phone', 'mobileNum']));
+    $email      = $any(['email', 'mail']);
+    $senderId   = $top(['sender_id', 'senderId']);
+    $handoffRaw = $top(['handoff_at', 'handoffAt']);
+    $reason     = $top(['reason']);
+    $status     = strtolower($top(['status']));
+    $answeredTs = handoffTimestamp($top(['answered_at', 'answeredAt']));
+    $answeredAt = $answeredTs > 0 ? date('d/m/Y H:i', $answeredTs) : '';
+    $answeredBy = $top(['answered_by', 'answeredBy']);
+    $messages   = leadBuildMessages($input['messages'] ?? ($lead['messages'] ?? ''));
+
+    // პირდაპირი ბმული მიმოწერაზე; თუ არ მოვიდა - კლიენტის პროფილი
+    $chatUrl = handoffCleanUrl($top(['conversation_url', 'conversationUrl']));
+    if ($chatUrl === '') {
+        $chatUrl = handoffCleanUrl($top(['profile_url', 'profileUrl']));
+    }
+
+    if ($conversationId === '' && $handoffId === '') {
+        return [['status' => 400, 'message' => 'conversation_id or handoff_id is required'], 400, null];
+    }
+    if ($status === '') {
+        $status = 'waiting';
+    }
+    if (!in_array($status, HANDOFF_STATUSES, true)) {
+        return [[
+            'status'  => 400,
+            'message' => 'Unknown status "' . $status . '". Expected: ' . implode(', ', HANDOFF_STATUSES),
+        ], 400, null];
+    }
+
+    $statusMap = handoffStatusEnumMap();
+    if (!isset($statusMap[$status])) {
+        return [['status' => 500, 'message' => 'Handoff fields are not configured in CRM'], 500, null];
+    }
+
+    $answered = '';
+    if ($status === 'answered') {
+        $answered = trim($answeredBy . ($answeredAt !== '' ? ', ' . $answeredAt : ''), ' ,');
+    }
+
+    $values = [
+        F_HANDOFF_STATUS   => $statusMap[$status],
+        F_HANDOFF_ID       => $handoffId,
+        F_HANDOFF_URL      => $chatUrl,
+        F_HANDOFF_REASON   => $reason,
+        F_HANDOFF_AT       => handoffFormatDateTime($handoffRaw),
+        F_HANDOFF_CHANNEL  => trim($channel . ($senderId !== '' ? ' / ID ' . $senderId : ''), ' /'),
+        F_HANDOFF_ANSWERED => $answered,
+    ];
+
+    // ── ამ საუბრის დილი უკვე არის: იმავე დილს ემატება ──────────────────
+
+    $deal = handoffFindDeal($conversationId, $handoffId);
+
+    if ($deal) {
+        $dealId          = (int)$deal['ID'];
+        $storedHandoffId = trim((string)($deal[F_HANDOFF_ID] ?? ''));
+        $storedStatusId  = (int)($deal[F_HANDOFF_STATUS] ?? 0);
+
+        // ძველი გადაცემის დაგვიანებული სტატუსი ("უპასუხეს" / "AI-ს დაუბრუნდა") ახალ გადაცემას არ გადაწერს
+        $stale = $status !== 'waiting'
+            && $handoffId !== '' && $storedHandoffId !== '' && $storedHandoffId !== $handoffId;
+
+        // ახალი გადაცემა (და არა იმავე "ელოდება"-ს გამეორება): პასუხისმგებელს ეცნობება
+        $isNewWaiting = $status === 'waiting'
+            && ($storedStatusId !== $statusMap['waiting'] || ($handoffId !== '' && $storedHandoffId !== $handoffId));
+
+        $dealUpdate = [];
+        if (!$stale) {
+            foreach ($values as $code => $value) {
+                $existingValue = (string)($deal[$code] ?? '');
+                // ცარიელი მნიშვნელობით არსებულს არ ვშლით; "ვინ უპასუხა" ახალ გადაცემაზე სუფთავდება
+                if ((string)$value === '' && $code !== F_HANDOFF_ANSWERED) {
+                    continue;
+                }
+                $changed = $code === F_HANDOFF_AT
+                    ? (int)MakeTimeStamp($existingValue) !== (int)MakeTimeStamp((string)$value)
+                    : $existingValue !== (string)$value;
+                if ($changed) {
+                    $dealUpdate[$code] = $value;
+                }
+            }
+        }
+
+        // მიმოწერა: იგივე წესი, რაც ლიდებზე - უფრო მოკლე ტექსტით არ ვცვლით
+        $existingMessages = (string)($deal[F_MESSAGES] ?? '');
+        if ($messages !== ''
+            && $messages !== $existingMessages
+            && mb_strlen($messages) >= mb_strlen($existingMessages)
+        ) {
+            $dealUpdate[F_MESSAGES] = $messages;
+        }
+
+        $updatedFields = array_keys($dealUpdate);
+        if (!empty($dealUpdate)) {
+            $updater = new CCrmDeal(false);
+            $ok = $updater->Update($dealId, $dealUpdate, true, true, [
+                'DISABLE_USER_FIELD_CHECK' => true,
+                'CURRENT_USER'             => LEAD_ASSIGNED_BY_ID,
+            ]);
+            if (!$ok) {
+                return [[
+                    'status'  => 500,
+                    'message' => 'Failed to update deal: ' . $updater->LAST_ERROR,
+                    'dealId'  => $dealId,
+                ], 500, null];
+            }
+        }
+
+        $notified = false;
+        if ($isNewWaiting) {
+            // "Leads" ეტაპზე ნუკიზე დარჩენილი ლიდი თავიდან სეილების რიგში (local/php_interface/lead_worktime.php)
+            if (function_exists('monolithLeadRequeue')) {
+                monolithLeadRequeue($dealId);
+            }
+            $assignedById = leadSyncContactAssignedToDeal($dealId, 0, false);
+            $notified = handoffNotifyAssigned($dealId, $assignedById, $reason);
+        } else {
+            $assignedById = (int)($deal['ASSIGNED_BY_ID'] ?? 0);
+        }
+
+        return [[
+            'status'            => 200,
+            'message'           => $stale
+                ? 'Status ignored: the deal already has a newer handoff'
+                : 'Handoff saved on the existing deal',
+            'created'           => false,
+            'dealId'            => $dealId,
+            'handoffId'         => $handoffId,
+            'handoffStatus'     => $status,
+            'ignored'           => $stale,
+            'assignedById'      => $assignedById,
+            'notified'          => $notified,
+            'updatedDealFields' => $updatedFields,
+        ], 200, null];
+    }
+
+    // ── დილი არ არის: იქმნება ახალი, წყარო "AI Human", რიგითობით ნაწილდება ──
+
+    $contactCreated = false;
+    $contactId = handoffResolveContact($phone, $email, $firstName, $lastName, $contactCreated);
+
+    $clientName = trim($firstName . ' ' . $lastName);
+    if ($clientName === '') {
+        $clientName = $phone !== '' ? $phone : trim($channel . ' ' . $senderId);
+    }
+    if ($clientName === '') {
+        $clientName = $conversationId !== '' ? $conversationId : $handoffId;
+    }
+
+    $dealFields = $values + [
+        F_MESSAGES        => $messages,
+        F_CONVERSATION_ID => $conversationId,
+        F_CREATED_AT      => leadFormatDate($handoffRaw !== '' ? handoffTimestamp($handoffRaw) : time()),
+        F_TOPIC           => $any(['topic']),
+        F_INTEREST        => $any(['interest']),
+    ];
+    foreach ($dealFields as $code => $value) {
+        if ((string)$value === '') {
+            unset($dealFields[$code]);
+        }
+    }
+
+    $dealFields += [
+        'TITLE'          => 'Dailo Human - ' . $clientName,
+        'CATEGORY_ID'    => LEAD_CATEGORY_ID,
+        'STAGE_ID'       => LEAD_STAGE_ID,
+        'SOURCE_ID'      => HANDOFF_SOURCE_ID,
+        'ASSIGNED_BY_ID' => LEAD_ASSIGNED_BY_ID,
+        'OPENED'         => 'Y',
+        // ავტომატურად შექმნილი დილი - წყაროს მხოლოდ ადმინი ცვლის (local/php_interface/deal_source_lock.php)
+        'ORIGINATOR_ID'  => 'monolith_auto',
+        'ORIGIN_ID'      => 'dailo',
+    ];
+    if ($contactId > 0) {
+        $dealFields['CONTACT_ID'] = $contactId;
+    }
+
+    $deal = new CCrmDeal(false);
+    $dealId = (int)$deal->Add($dealFields, true, [
+        'DISABLE_USER_FIELD_CHECK' => true,
+        'REGISTER_SONET_EVENT'     => true,
+        'CURRENT_USER'             => LEAD_ASSIGNED_BY_ID,
+    ]);
+
+    if ($dealId <= 0) {
+        return [[
+            'status'    => 500,
+            'message'   => 'Failed to create deal: ' . $deal->LAST_ERROR,
+            'contactId' => (int)$contactId,
+        ], 500, null];
+    }
+
+    // რიგითობით განაწილება, როგორც ლიდებზე: BP პირველ მენეჯერს სინქრონულად აწერს
+    $workflowErrors = [];
+    try {
+        CBPDocument::StartWorkflow(
+            LEAD_DISTRIBUTION_BP_ID,
+            ['crm', 'CCrmDocumentDeal', 'DEAL_' . $dealId],
+            [],
+            $workflowErrors
+        );
+    } catch (\Throwable $e) {
+        $workflowErrors[] = $e->getMessage();
+    }
+
+    // ამ მოთხოვნაში შექმნილი კონტაქტიც იმ მენეჯერზე, ვისაც დილი დაეწერა
+    $assignedById = leadSyncContactAssignedToDeal($dealId, $contactId, $contactCreated);
+    $notified = $status === 'waiting' ? handoffNotifyAssigned($dealId, $assignedById, $reason) : false;
+
+    $response = [
+        'status'         => 200,
+        'message'        => 'OK',
+        'created'        => true,
+        'dealId'         => $dealId,
+        'contactId'      => (int)$contactId,
+        'contactCreated' => $contactCreated,
+        'handoffId'      => $handoffId,
+        'handoffStatus'  => $status,
+        'assignedById'   => $assignedById,
+        'notified'       => $notified,
+    ];
+    if (!empty($workflowErrors)) {
+        $response['distributionErrors'] = $workflowErrors;
+    }
+
+    return [$response, 200, $dealId];
+}
+
+function handoffProcess(array $input)
+{
+    global $USER;
+
+    $authorizedHere = false;
+    if (!$USER->IsAuthorized()) {
+        $USER->Authorize(LEAD_ASSIGNED_BY_ID);
+        $authorizedHere = true;
+    }
+
+    try {
+        [$payload, $httpCode, $createdDealId] = handoffHandle($input);
+    } catch (\Throwable $e) {
+        $payload = ['status' => 500, 'message' => 'Handoff failed: ' . $e->getMessage()];
+        $httpCode = 500;
+        $createdDealId = null;
+    }
+
+    if ($authorizedHere) {
+        $USER->Logout();
+    }
+
+    leadRespond($payload, $httpCode, $createdDealId);
+}
+
 function leadLogApiCall(array $input, array $response, $createdDealId = null)
 {
     global $leadRequestRaw;
@@ -405,6 +862,11 @@ $leadRequestInput = $input;
 
 if (empty($input)) {
     leadRespond(['status' => 400, 'message' => 'Empty or invalid request body'], 400);
+}
+
+// AI-მ საუბარი ოპერატორს გადასცა: ცალკე დამუშავება (ნომერი სავალდებულო არ არის), აქვე მთავრდება
+if (isset($input['type']) && is_string($input['type']) && strtolower(trim($input['type'])) === 'handoff') {
+    handoffProcess($input);
 }
 
 $firstName      = leadPickValue($input, ['first_name', 'firstName', 'name']);
@@ -569,7 +1031,10 @@ if ($existingDeal) {
         $dealUpdate[F_MESSAGES] = $messages;
     }
 
-    if (leadIsEmptyValue($existingDeal['SOURCE_ID'] ?? '')) {
+    // წყარო "AI Human" დილს მხოლოდ მაშინ აქვს, როცა ის ოპერატორზე გადაცემიდან შეიქმნა და ლიდი ჯერ არ მოსულა.
+    // ლიდი რომ მოვა, წყარო არხი ხდება (Instagram / Facebook / Widget), რომ რეპორტებში არხს ლიდი არ დააკლდეს.
+    $existingSourceId = trim((string)($existingDeal['SOURCE_ID'] ?? ''));
+    if ($existingSourceId === '' || $existingSourceId === HANDOFF_SOURCE_ID) {
         $dealUpdate['SOURCE_ID'] = $sourceId;
     }
 

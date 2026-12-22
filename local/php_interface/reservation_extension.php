@@ -185,12 +185,15 @@ function reservationExtReleaseDeal($deal)
 {
     $dealId = (int)$deal["ID"];
 
-    $Deal = new CCrmDeal(false);
-    $Deal->Update($dealId, [
+    // CCrmDeal::Update ველებს reference-ით იღებს: მასივი ცვლადში უნდა იყოს (პირდაპირ გადაცემული მასივი
+    // PHP 8-ში Error-ია - ამის გამო 2026-11-11-დან 2026-12-17-მდე აგენტი ვერცერთ დილს ვერ ათავისუფლებდა)
+    $fields = [
         "STAGE_ID"                 => RESERVATION_EXT_RETURN_STAGE,
         RESERVATION_EXT_DATE_FIELD => "",
         RESERVATION_EXT_TYPE_FIELD => "",
-    ], true, true, [
+    ];
+    $Deal = new CCrmDeal(false);
+    $Deal->Update($dealId, $fields, true, true, [
         "DISABLE_USER_FIELD_CHECK" => true,
         "CURRENT_USER"             => 1,
     ]);
@@ -240,7 +243,10 @@ function monolithReservationExtensionAgent()
             try {
                 reservationExtReleaseDeal($deal);
             } catch (\Throwable $e) {
-                // ერთი დილის შეცდომამ დანარჩენი არ უნდა შეაჩეროს
+                // ერთი დილის შეცდომამ დანარჩენი არ უნდა შეაჩეროს; მიზეზი იწერება /var/log/php/exceptions.log-ში
+                \Bitrix\Main\Application::getInstance()->getExceptionHandler()->writeToLog(
+                    new \Bitrix\Main\SystemException("monolithReservationExtensionAgent: deal " . (int)$deal["ID"], 0, '', 0, $e)
+                );
             }
             if (++$done >= RESERVATION_EXT_BATCH) {
                 break;

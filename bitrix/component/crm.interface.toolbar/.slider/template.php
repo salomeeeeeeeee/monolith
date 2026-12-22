@@ -308,11 +308,44 @@ if ($showReviveLeadBtn2) {
         ];
     }
 }
+
+// ── AI Human: Dailo-მ საუბარი ოპერატორს გადასცა (rest/public/addLead.php, "type": "handoff") ──
+// ღილაკი ხსნის მიმოწერის ბმულს, გვერდით ჩანს სტატუსი, დრო და გადაცემის მიზეზი. ყველა ეტაპზე, თუ დილზე გადაცემა არის.
+$handoff2 = null;
+// ეს toolbar კონტაქტის / კომპანიის ბარათზეც იხატება - გადაცემას მხოლოდ დილის გვერდზე ვკითხულობთ
+if ((int)$dealId2 > 0 && ($url2[4] ?? '') === 'deal' && ($url2[5] ?? '') === 'details') {
+    try {
+        $handoffRow2 = CCrmDeal::GetListEx(
+            [],
+            ['ID' => (int)$dealId2, 'CHECK_PERMISSIONS' => 'N'],
+            false,
+            ['nTopCount' => 1],
+            ['ID', 'UF_CRM_HANDOFF_URL', 'UF_CRM_HANDOFF_STATUS', 'UF_CRM_HANDOFF_REASON', 'UF_CRM_HANDOFF_AT']
+        )->Fetch();
+        $handoffStatusId2 = (int)($handoffRow2['UF_CRM_HANDOFF_STATUS'] ?? 0);
+        if ($handoffStatusId2 > 0) {
+            $handoffEnumEntity2 = new CUserFieldEnum();
+            $handoffEnum2 = $handoffEnumEntity2->GetList([], ['ID' => $handoffStatusId2])->Fetch();
+            $handoffUrl2 = trim((string)($handoffRow2['UF_CRM_HANDOFF_URL'] ?? ''));
+            $handoffAt2 = (int)MakeTimeStamp(trim((string)($handoffRow2['UF_CRM_HANDOFF_AT'] ?? '')));
+            $handoff2 = [
+                'url'     => preg_match('#^https?://#i', $handoffUrl2) ? $handoffUrl2 : '',
+                'waiting' => (string)($handoffEnum2['XML_ID'] ?? '') === 'waiting',
+                'status'  => (string)($handoffEnum2['VALUE'] ?? ''),
+                'reason'  => trim((string)($handoffRow2['UF_CRM_HANDOFF_REASON'] ?? '')),
+                'at'      => $handoffAt2 > 0 ? date('d/m/Y H:i', $handoffAt2) : '',
+            ];
+        }
+    } catch (\Throwable $e) {
+        $handoff2 = null;
+    }
+}
 ?>
 
 <script>
 (function(){
     var dealId2    = <?php echo json_encode($dealId2); ?>;
+    var handoff2   = <?php echo json_encode($handoff2, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     var stage2     = <?php echo json_encode($newStageId2); ?>;
     var regNumber2 = <?php echo json_encode($regNumber2, JSON_UNESCAPED_UNICODE); ?>;
     var showClientContractBtns2 = <?php echo $showClientContractBtns2 ? 'true' : 'false'; ?>;
@@ -412,9 +445,37 @@ if ($showReviveLeadBtn2) {
                 '<div onclick="openRestructuringPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;' + mlR + 'background:linear-gradient(135deg,#087f5b,#2b8a3e);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(8,127,91,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(8,127,91,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(8,127,91,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="11" rx="1.5" stroke="#fff" stroke-width="1.4"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/><path d="M6 10.5h4M8.5 9l1.5 1.5L8.5 12" stroke="#fff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>რესტრუქტურიზაცია</div>'
             );
         }
+
+        // AI Human: მიმოწერის გაგრძელება + სტატუსი (Dailo-მ საუბარი ოპერატორს გადასცა)
+        if (handoff2) {
+            div.dataset.rendered = "1";
+            if (handoff2.url) {
+                var mlH = div.children.length ? 'margin-left:8px;' : '';
+                // კლიენტი პასუხს ელოდება - წითელი, სხვა დროს ლურჯი
+                var bgH = handoff2.waiting ? 'linear-gradient(135deg,#e8590c,#f03e3e)' : 'linear-gradient(135deg,#0084ff,#00b2ff)';
+                var shH = handoff2.waiting ? '232,89,12' : '0,132,255';
+                div.insertAdjacentHTML("beforeend",
+                    '<div onclick="openHandoffChat();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;' + mlH + 'background:' + bgH + ';color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(' + shH + ',.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';" onmouseout="this.style.transform=\'\';"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 1.5C4.3 1.5 1.5 4.2 1.5 7.7c0 1.9.8 3.5 2.2 4.6v2.2l2.1-1.2c.7.2 1.4.3 2.2.3 3.7 0 6.5-2.7 6.5-6.2S11.7 1.5 8 1.5z" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.4l2.5-2.7 1.8 1.4 2.5-2.6-2.5 4-1.8-1.5z" fill="#fff"/></svg>მიმოწერის გაგრძელება</div>'
+                );
+            }
+            // სტატუსი / დრო / მიზეზი - textContent-ით, რომ Dailo-დან მოსული ტექსტი HTML-ად არ ჩაისვას
+            var infoH = document.createElement('span');
+            infoH.style.cssText = 'display:inline-block;margin-left:10px;vertical-align:middle;font-size:12px;color:' + (handoff2.waiting ? '#c92a2a' : '#525c69') + ';font-family:\'Noto Sans Georgian\',sans-serif;';
+            var partsH = ['AI Human: ' + handoff2.status];
+            if (handoff2.at) partsH.push(handoff2.at);
+            if (handoff2.reason) partsH.push('მიზეზი: ' + handoff2.reason);
+            infoH.textContent = partsH.join(' · ');
+            div.appendChild(infoH);
+        }
     }
 
-    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2 || showRestructuringBtn2 || showReviveLeadBtn2) {
+    window.openHandoffChat = function() {
+        if (handoff2 && handoff2.url) {
+            window.open(handoff2.url, '_blank', 'noopener');
+        }
+    };
+
+    if (stage2 === "FINAL_INVOICE" || stage2 === "EXECUTING" || isWon || showClientContractBtns2 || showRestructuringBtn2 || showReviveLeadBtn2 || handoff2) {
         var tries = 0;
         var iv = setInterval(function() {
             tries++;

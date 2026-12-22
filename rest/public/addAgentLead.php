@@ -53,6 +53,12 @@ const AGENT_LEAD_C_PASSPORT       = "UF_CRM_1790776088";    // კონტა�
 const AGENT_LEAD_ORIGINATOR_ID    = 'monolith_auto';
 const AGENT_LEAD_ORIGIN_ID        = 'agent_form';
 
+// დაკავებულ ნომერზე აგენტი დილს ვერ არეგისტრირებს, მაგრამ ცდა იწერება სიაში, რომ მონოლითმა ნომერი
+// ნახოს და კლიენტს თვითონ დაურეკოს (2026-12-18). სია: custom/setup/agentBlockedLog.php
+const AGENT_LEAD_BLOCKED_LOG_CODE = 'AGENT_BLOCKED_LOG';
+const AGENT_LEAD_STEP_CHECK       = 'ნომრის შემოწმება';
+const AGENT_LEAD_STEP_SUBMIT      = 'დილის შექმნის ცდა';
+
 function agentLeadRespond(array $payload, $httpCode = 200)
 {
     ob_end_clean();
@@ -275,6 +281,145 @@ function agentLeadBusyPhones(array $phones)
     return array_values(array_unique($busy));
 }
 
+function agentLeadBlockedLogIblockId()
+{
+    static $id = null;
+    if ($id === null) {
+        $id = 0;
+        if (CModule::IncludeModule('iblock')) {
+            $row = CIBlock::GetList([], ['CODE' => AGENT_LEAD_BLOCKED_LOG_CODE, 'CHECK_PERMISSIONS' => 'N'])->Fetch();
+            $id = $row ? (int)$row['ID'] : 0;
+        }
+    }
+    return $id;
+}
+
+/** ნომრის კონტაქტები, მათი დილები (ახალი პირველი) და პასუხისმგებლები (დილების, ან დილი თუ არ არის - კონტაქტის). */
+function agentLeadPhoneOwners($phone)
+{
+    $contactIds = agentLeadFindContactIdsByPhone($phone);
+    $dealIds = [];
+    $userIds = [];
+    if (empty($contactIds)) {
+        return [$contactIds, $dealIds, $userIds];
+    }
+
+    $bound = [];
+    $res = \Bitrix\Crm\Binding\DealContactTable::getList([
+        'select' => ['DEAL_ID'],
+        'filter' => ['@CONTACT_ID' => $contactIds],
+    ]);
+    while ($row = $res->fetch()) {
+        $bound[(int)$row['DEAL_ID']] = true;
+    }
+    if (!empty($bound)) {
+        $res = CCrmDeal::GetListEx(
+            ['ID' => 'DESC'],
+            ['ID' => array_keys($bound), 'CHECK_PERMISSIONS' => 'N'],
+            false,
+            false,
+            ['ID', 'ASSIGNED_BY_ID']
+        );
+        while ($row = $res->Fetch()) {
+            $dealIds[] = (int)$row['ID'];
+            if ((int)$row['ASSIGNED_BY_ID'] > 0) {
+                $userIds[(int)$row['ASSIGNED_BY_ID']] = true;
+            }
+        }
+    }
+    if (empty($userIds)) {
+        $res = CCrmContact::GetListEx([], ['ID' => $contactIds, 'CHECK_PERMISSIONS' => 'N'], false, false, ['ID', 'ASSIGNED_BY_ID']);
+        while ($row = $res->Fetch()) {
+            if ((int)$row['ASSIGNED_BY_ID'] > 0) {
+                $userIds[(int)$row['ASSIGNED_BY_ID']] = true;
+            }
+        }
+    }
+
+    return [$contactIds, $dealIds, array_keys($userIds)];
+}
+
+/**
+ * დაკავებული ნომრის ცდა სიაში. ერთი ცდა (ფორმის ერთი შევსება = attempt_id) + ერთი ნომერი = ერთი ჩანაწერი:
+ * ნომრის შემოწმებისას იქმნება, გაგზავნის ცდისას იმავე ჩანაწერს ემატება სააგენტო / კომენტარი.
+ */
+function agentLeadLogBlocked(array $phones, array $busyKeys, array $ctx, $submitted)
+{
+    try {
+        $iblockId = agentLeadBlockedLogIblockId();
+        if ($iblockId <= 0 || empty($busyKeys)) {
+            return;
+        }
+
+        foreach ($phones as $phone) {
+            if (!in_array(agentLeadPhoneSearchPart($phone), $busyKeys, true)) {
+                continue;
+            }
+
+            [$contactIds, $dealIds, $userIds] = agentLeadPhoneOwners($phone);
+            $props = [
+                'PHONE'   => $phone,
+                'ATTEMPT' => $ctx['attempt'],
+            ];
+            if ($submitted) {
+                $props['STEP'] = AGENT_LEAD_STEP_SUBMIT;
+            }
+            foreach (['CLIENT' => 'client', 'AGENCY' => 'agency', 'COMMENT' => 'comment'] as $code => $key) {
+                if ($ctx[$key] !== '') {
+                    $props[$code] = mb_substr($ctx[$key], 0, 2000);
+                }
+            }
+            if (!empty($dealIds)) {
+                $props['DEAL'] = $dealIds;
+            }
+            if (!empty($contactIds)) {
+                $props['CONTACT'] = $contactIds;
+            }
+            if (!empty($userIds)) {
+                $props['RESPONSIBLE'] = $userIds;
+            }
+
+            $existingId = 0;
+            if ($ctx['attempt'] !== '') {
+                $row = CIBlockElement::GetList(
+                    ['ID' => 'DESC'],
+                    [
+                        'IBLOCK_ID'         => $iblockId,
+                        '=PROPERTY_ATTEMPT' => $ctx['attempt'],
+                        '=PROPERTY_PHONE'   => $phone,
+                        'CHECK_PERMISSIONS' => 'N',
+                    ],
+                    false,
+                    ['nTopCount' => 1],
+                    ['ID']
+                )->Fetch();
+                $existingId = $row ? (int)$row['ID'] : 0;
+            }
+
+            $name = mb_substr($phone . ($ctx['client'] !== '' ? ' - ' . $ctx['client'] : ''), 0, 250);
+            $el = new CIBlockElement();
+            if ($existingId > 0) {
+                CIBlockElement::SetPropertyValuesEx($existingId, $iblockId, $props);
+                if ($ctx['client'] !== '') {
+                    $el->Update($existingId, ['NAME' => $name]);
+                }
+            } else {
+                if (!$submitted) {
+                    $props['STEP'] = AGENT_LEAD_STEP_CHECK;
+                }
+                $el->Add([
+                    'IBLOCK_ID'       => $iblockId,
+                    'NAME'            => $name,
+                    'ACTIVE'          => 'Y',
+                    'PROPERTY_VALUES' => $props,
+                ]);
+            }
+        }
+    } catch (\Throwable $e) {
+        // ლოგის შეცდომამ ფორმის პასუხი არ უნდა შეცვალოს
+    }
+}
+
 function agentLeadGetPhones($contactId)
 {
     $values = [];
@@ -418,9 +563,21 @@ $idType         = strtolower((string)agentLeadPick($input, ['id_type', 'idType']
 $idNumberRaw    = agentLeadPick($input, ['id_number', 'idNumber']);
 $phones         = agentLeadCollectPhones($input);
 
-// ფორმის მხრიდან ნომრის წინასწარი შემოწმება - დილი არ იქმნება
+// დაბლოკილი ნომრის ჩანაწერისთვის: ფორმის ერთი შევსების ID და ფორმაში იმ დროს ჩაწერილი მონაცემები
+$attemptId = (string)agentLeadPick($input, ['attempt_id', 'attemptId']);
+$blockedLogCtx = [
+    'attempt' => preg_match('/^[A-Za-z0-9]{8,64}$/', $attemptId) ? $attemptId : '',
+    'client'  => is_string($clientName) ? $clientName : '',
+    'agency'  => implode(' / ', array_filter([is_string($agency) ? $agency : '', is_string($agent) ? $agent : ''], 'strlen')),
+    'comment' => is_string($agencyComment) ? $agencyComment : '',
+];
+
+// ფორმის მხრიდან ნომრის წინასწარი შემოწმება - დილი არ იქმნება.
+// blocked_submit: აგენტმა დაკავებული ნომრით გაგზავნა სცადა (ფორმამ თვითონ შეაჩერა) - მხოლოდ ჩანაწერისთვის.
 if (!empty($input['check_only'])) {
-    agentLeadRespond(['status' => 200, 'busyPhones' => agentLeadBusyPhones($phones)]);
+    $busyPhones = agentLeadBusyPhones($phones);
+    agentLeadLogBlocked($phones, $busyPhones, $blockedLogCtx, !empty($input['blocked_submit']));
+    agentLeadRespond(['status' => 200, 'busyPhones' => $busyPhones]);
 }
 
 if ($clientName !== '' && ($firstName === '' && $lastName === '')) {
@@ -462,6 +619,7 @@ $assignedById = AGENT_LEAD_ASSIGNED_BY_ID;
 // კონტაქტისა და დილის შექმნამდე ვამოწმებთ, თორემ თავად ისინი დაიკავებდნენ ნომერს.
 $busyPhones = agentLeadBusyPhones($phones);
 if (!empty($busyPhones)) {
+    agentLeadLogBlocked($phones, $busyPhones, $blockedLogCtx, true);
     agentLeadRespond([
         'status'     => 409,
         'message'    => (count($busyPhones) > 1 ? 'ნომრები ' : 'ნომერი ') . implode(', ', $busyPhones)
