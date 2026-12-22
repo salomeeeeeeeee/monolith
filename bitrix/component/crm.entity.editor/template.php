@@ -1799,13 +1799,10 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
                 .dmg-activity-type-select.is-open .dmg-activity-type-arrow {
                     transform: rotate(-135deg) translateY(2px);
                 }
+                /* The menu lives in <body> while open (position: fixed), so the timeline card cannot clip it */
                 .dmg-activity-type-menu {
-                    position: absolute;
-                    top: calc(100% + 4px);
-                    left: 0;
-                    right: 0;
-                    z-index: 1200;
-                    display: none;
+                    position: fixed;
+                    z-index: 3000;
                     margin: 0;
                     padding: 4px 0;
                     list-style: none;
@@ -1813,10 +1810,11 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
                     border: 1px solid #e0e4e8;
                     border-radius: 4px;
                     box-shadow: 0 8px 20px rgba(0, 0, 0, .12);
-                    overflow: hidden;
-                }
-                .dmg-activity-type-select.is-open .dmg-activity-type-menu {
-                    display: block;
+                    box-sizing: border-box;
+                    overflow-y: auto;
+                    font-family: "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+                    font-size: 13px;
+                    user-select: none;
                 }
                 .dmg-activity-type-option {
                     display: flex;
@@ -1840,7 +1838,8 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
             { value: 'ზარი', icon: '📞' },
             { value: 'ოფისში ვიზიტი', icon: '🏢' },
             { value: 'ონლაინ შეხვედრა', icon: '💻' },
-            { value: 'შეხსენება', icon: '🔔' }
+            { value: 'შეხსენება', icon: '🔔' },
+            { value: 'პრიორიტეტული შეხსენება', icon: '❗' }
         ];
 
         var setActivityTitleValue = function(titleInput, value) {
@@ -1868,13 +1867,61 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
                 activityEditor.querySelector('[class*="todo-editor-v2__header"] input[type="text"]');
         };
 
+        var closeActivityTypeMenus = function() {
+            document.querySelectorAll('.dmg-activity-type-select.is-open').forEach(function(el) {
+                el.classList.remove('is-open');
+            });
+            document.querySelectorAll('.dmg-activity-type-menu').forEach(function(el) {
+                el.remove();
+            });
+        };
+
+        // Puts the open menu under its field; above it when there is not enough room below.
+        // The menu never leaves the window: it gets a max height and scrolls inside.
+        var placeActivityTypeMenu = function(wrapper) {
+            var menu = wrapper.__dmgMenu;
+            if (!menu || !menu.parentNode) {
+                return;
+            }
+            if (!document.body.contains(wrapper)) {
+                closeActivityTypeMenus();
+                return;
+            }
+
+            var rect = wrapper.getBoundingClientRect();
+            var gap = 4;
+            var edge = 8;
+            var below = window.innerHeight - rect.bottom - gap - edge;
+            var above = rect.top - gap - edge;
+
+            menu.style.maxHeight = '';
+            var openUp = menu.offsetHeight > below && above > below;
+
+            menu.style.left = rect.left + 'px';
+            menu.style.width = rect.width + 'px';
+            menu.style.maxHeight = Math.max(openUp ? above : below, 80) + 'px';
+            if (openUp) {
+                menu.style.top = '';
+                menu.style.bottom = (window.innerHeight - rect.top + gap) + 'px';
+            } else {
+                menu.style.bottom = '';
+                menu.style.top = (rect.bottom + gap) + 'px';
+            }
+        };
+
         if (!window.__dmgActivityTypeCloseHandler) {
             window.__dmgActivityTypeCloseHandler = true;
-            document.addEventListener('click', function() {
-                document.querySelectorAll('.dmg-activity-type-select.is-open').forEach(function(el) {
-                    el.classList.remove('is-open');
-                });
-            });
+            document.addEventListener('click', closeActivityTypeMenus);
+
+            var replaceOpenActivityTypeMenus = function(event) {
+                var target = event && event.target;
+                if (target && target.closest && target.closest('.dmg-activity-type-menu')) {
+                    return;
+                }
+                document.querySelectorAll('.dmg-activity-type-select.is-open').forEach(placeActivityTypeMenu);
+            };
+            window.addEventListener('scroll', replaceOpenActivityTypeMenus, true);
+            window.addEventListener('resize', replaceOpenActivityTypeMenus);
         }
 
         var createActivityTypeSelect = function(onChange) {
@@ -1898,6 +1945,10 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
 
             var menu = document.createElement('ul');
             menu.className = 'dmg-activity-type-menu';
+            wrapper.__dmgMenu = menu;
+            menu.addEventListener('click', function(event) {
+                event.stopPropagation();
+            });
 
             activityTypeOptions.forEach(function(option) {
                 var item = document.createElement('li');
@@ -1914,7 +1965,7 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
                         el.classList.remove('is-selected');
                     });
                     item.classList.add('is-selected');
-                    wrapper.classList.remove('is-open');
+                    closeActivityTypeMenus();
 
                     if (typeof onChange === 'function') {
                         onChange(option.value);
@@ -1926,16 +1977,16 @@ var paymentsArr = <?php echo json_encode($paymentsArr ?? [], JSON_UNESCAPED_UNIC
 
             trigger.addEventListener('click', function(event) {
                 event.stopPropagation();
-                document.querySelectorAll('.dmg-activity-type-select.is-open').forEach(function(el) {
-                    if (el !== wrapper) {
-                        el.classList.remove('is-open');
-                    }
-                });
-                wrapper.classList.toggle('is-open');
+                var wasOpen = wrapper.classList.contains('is-open');
+                closeActivityTypeMenus();
+                if (!wasOpen) {
+                    wrapper.classList.add('is-open');
+                    document.body.appendChild(menu);
+                    placeActivityTypeMenu(wrapper);
+                }
             });
 
             wrapper.appendChild(trigger);
-            wrapper.appendChild(menu);
 
             return {
                 element: wrapper,
