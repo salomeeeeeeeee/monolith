@@ -412,7 +412,7 @@ $INV_SUPPLIER = array(
     "NAME"    => $supplierCo["NAME"],
     "CODE"    => $supplierCo["CODE"],
     "ADDRESS" => $supplierCo["ADDRESS"],
-    "ACCOUNT" => isset($bankSet["ACCOUNTS"][$curCode]) ? $bankSet["ACCOUNTS"][$curCode] : "",
+    "ACCOUNT" => $bankSet["ACCOUNTS"]["GEL"],   // always the GEL account (payment is made in GEL at the NBG rate)
     "SWIFT"   => $INV_BANK_INFO["SWIFT"],
     "BANK"    => $INV_BANK_INFO["BANK"],
 );
@@ -674,7 +674,7 @@ if (isset($_GET["debug"])) {
         <?php if ($INV_SUPPLIER["ADDRESS"] !== ""): ?>
         მისამართი: <?php echo inv_h($INV_SUPPLIER["ADDRESS"]); ?><br>
         <?php endif; ?>
-        ანგ.N <?php echo inv_h($INV_SUPPLIER["ACCOUNT"]); ?> (<?php echo inv_h($curCode); ?>)<br>
+        ანგ.N <?php echo inv_h($INV_SUPPLIER["ACCOUNT"]); ?><br>
         კოდი <?php echo inv_h($INV_SUPPLIER["SWIFT"]); ?><br>
         <?php echo inv_h($INV_SUPPLIER["BANK"]); ?>
     </div>
