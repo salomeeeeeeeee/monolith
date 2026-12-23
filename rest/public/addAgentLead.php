@@ -563,6 +563,21 @@ $idType         = strtolower((string)agentLeadPick($input, ['id_type', 'idType']
 $idNumberRaw    = agentLeadPick($input, ['id_number', 'idNumber']);
 $phones         = agentLeadCollectPhones($input);
 
+// პირადი ლინკი (custom/agent-links): მისამართში ?link=<გასაღები>-ს მხოლოდ პირადი გვერდი აყოლებს. სააგენტო
+// რეესტრიდან მოდის (ფორმაში ჩაწერილი არ მიიღება), IP კი ლოგში იწერება. ?link-ის გარეშე ეს ბლოკი არ სრულდება.
+$agentLink = null;
+if (isset($_GET['link'])) {
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/custom/agent-links/lib.php';
+    $agentLink = agentLinksApiAuth($_GET['link']);
+    if (!$agentLink) {
+        agentLeadRespond([
+            'status'  => 401,
+            'message' => 'შესვლის ვადა ამოიწურა - გადატვირთეთ გვერდი და შეიყვანეთ პაროლი თავიდან.',
+        ], 401);
+    }
+    $agency = $agentLink['AGENCY'];
+}
+
 // დაბლოკილი ნომრის ჩანაწერისთვის: ფორმის ერთი შევსების ID და ფორმაში იმ დროს ჩაწერილი მონაცემები
 $attemptId = (string)agentLeadPick($input, ['attempt_id', 'attemptId']);
 $blockedLogCtx = [
@@ -577,6 +592,9 @@ $blockedLogCtx = [
 if (!empty($input['check_only'])) {
     $busyPhones = agentLeadBusyPhones($phones);
     agentLeadLogBlocked($phones, $busyPhones, $blockedLogCtx, !empty($input['blocked_submit']));
+    if ($agentLink && !empty($input['blocked_submit']) && !empty($busyPhones)) {
+        agentLinksLog($agentLink['ID'], $agentLink['AGENCY'], 'blocked', ['INFO' => implode(', ', $phones)]);
+    }
     agentLeadRespond(['status' => 200, 'busyPhones' => $busyPhones]);
 }
 
@@ -620,6 +638,9 @@ $assignedById = AGENT_LEAD_ASSIGNED_BY_ID;
 $busyPhones = agentLeadBusyPhones($phones);
 if (!empty($busyPhones)) {
     agentLeadLogBlocked($phones, $busyPhones, $blockedLogCtx, true);
+    if ($agentLink) {
+        agentLinksLog($agentLink['ID'], $agentLink['AGENCY'], 'blocked', ['INFO' => implode(', ', $phones)]);
+    }
     agentLeadRespond([
         'status'     => 409,
         'message'    => (count($busyPhones) > 1 ? 'ნომრები ' : 'ნომერი ') . implode(', ', $busyPhones)
@@ -780,6 +801,11 @@ if (!is_numeric($dealId) || $dealId <= 0) {
         'message'   => 'დილის შექმნა ვერ მოხერხდა: ' . $deal->LAST_ERROR,
         'contactId' => (int)$contactId,
     ], 500);
+}
+
+// პირადი ლინკით შექმნილი ლიდი: ვინ, რომელი IP-დან (ჩანს /custom/agent-links/ გვერდის ლოგში)
+if ($agentLink) {
+    agentLinksLog($agentLink['ID'], $agentLink['AGENCY'], 'lead', ['DEAL_ID' => (int)$dealId, 'INFO' => implode(', ', $phones)]);
 }
 
 // ტაიმლაინის კომენტარი - UI-ში ეს ჩანს, არა მხოლოდ COMMENTS ველი

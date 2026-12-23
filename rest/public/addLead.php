@@ -224,19 +224,33 @@ function leadBuildMessages($messages)
     return implode("\n", $lines);
 }
 
-function leadFormatDate($value)
+/**
+ * Dailo-ს დრო Unix timestamp-ად; 0 - თუ ვერ წაიკითხა.
+ * Dailo დროს UTC-ით აგზავნის, სარტყლის გარეშე ("2026-12-23T11:07:40"): ასეთი ჩანაწერი UTC-დ იკითხება
+ * (სერვერის სარტყლით წაკითხული 4 საათით ნაკლებს აჩვენებდა). თუ ტექსტში სარტყელი წერია (Z, +04:00), ის გამოიყენება.
+ */
+function leadParseTime($value)
 {
     if ($value === '' || $value === null) {
-        return '';
+        return 0;
     }
-
     if (is_numeric($value)) {
         $timestamp = (int)$value;
-    } else {
-        $timestamp = strtotime((string)$value);
+        // მილიწამები
+        return $timestamp > 9999999999 ? (int)($timestamp / 1000) : $timestamp;
     }
+    try {
+        return (int)(new DateTime(trim((string)$value), new DateTimeZone('UTC')))->getTimestamp();
+    } catch (\Throwable $e) {
+        return 0;
+    }
+}
 
-    if (!$timestamp) {
+function leadFormatDate($value)
+{
+    $timestamp = leadParseTime($value);
+
+    if ($timestamp <= 0) {
         return '';
     }
 
@@ -290,9 +304,10 @@ function leadFindDealByConversationId($conversationId)
         return null;
     }
 
+    // "=": ზუსტი დამთხვევა (პრეფიქსის გარეშე ფილტრი ნაწილობრივ ემთხვევა და სხვა საუბრის დილს იპოვიდა)
     $res = CCrmDeal::GetListEx(
         ['ID' => 'DESC'],
-        [F_CONVERSATION_ID => $conversationId, 'CHECK_PERMISSIONS' => 'N'],
+        ['=' . F_CONVERSATION_ID => $conversationId, 'CHECK_PERMISSIONS' => 'N'],
         false,
         ['nTopCount' => 1],
         [
@@ -395,23 +410,10 @@ function handoffStatusEnumMap()
     return $map;
 }
 
-function handoffTimestamp($value)
-{
-    if ($value === '' || $value === null) {
-        return 0;
-    }
-    if (is_numeric($value)) {
-        $timestamp = (int)$value;
-        // მილიწამები
-        return $timestamp > 9999999999 ? (int)($timestamp / 1000) : $timestamp;
-    }
-    return (int)strtotime((string)$value);
-}
-
-/** თარიღი და დრო დილის datetime ველის ფორმატში; '' - თუ ვერ წაიკითხა */
+/** თარიღი და დრო დილის datetime ველის ფორმატში (სერვერის დრო, თბილისი); '' - თუ ვერ წაიკითხა */
 function handoffFormatDateTime($value)
 {
-    $timestamp = handoffTimestamp($value);
+    $timestamp = leadParseTime($value);
     return $timestamp > 0 ? ConvertTimeStamp($timestamp, 'FULL') : '';
 }
 
@@ -430,12 +432,14 @@ function handoffFindDeal($conversationId, $handoffId)
         F_HANDOFF_STATUS, F_HANDOFF_URL, F_HANDOFF_REASON, F_HANDOFF_AT, F_HANDOFF_ANSWERED, F_HANDOFF_CHANNEL, F_HANDOFF_ID,
     ];
 
+    // "=": ზუსტი დამთხვევა. პრეფიქსის გარეშე ტექსტურ ველზე ფილტრი ნაწილობრივ ემთხვევა
+    // ("chat-1" იპოვიდა "chat-1-2"-ის დილს და მის მიმოწერას გადაწერდა)
     $filters = [];
     if ($conversationId !== '') {
-        $filters[] = [F_CONVERSATION_ID => $conversationId];
+        $filters[] = ['=' . F_CONVERSATION_ID => $conversationId];
     }
     if ($handoffId !== '') {
-        $filters[] = [F_HANDOFF_ID => $handoffId];
+        $filters[] = ['=' . F_HANDOFF_ID => $handoffId];
     }
 
     foreach ($filters as $filter) {
@@ -566,7 +570,7 @@ function handoffHandle(array $input)
     $handoffRaw = $top(['handoff_at', 'handoffAt']);
     $reason     = $top(['reason']);
     $status     = strtolower($top(['status']));
-    $answeredTs = handoffTimestamp($top(['answered_at', 'answeredAt']));
+    $answeredTs = leadParseTime($top(['answered_at', 'answeredAt']));
     $answeredAt = $answeredTs > 0 ? date('d/m/Y H:i', $answeredTs) : '';
     $answeredBy = $top(['answered_by', 'answeredBy']);
     $messages   = leadBuildMessages($input['messages'] ?? ($lead['messages'] ?? ''));
@@ -713,7 +717,7 @@ function handoffHandle(array $input)
     $dealFields = $values + [
         F_MESSAGES        => $messages,
         F_CONVERSATION_ID => $conversationId,
-        F_CREATED_AT      => leadFormatDate($handoffRaw !== '' ? handoffTimestamp($handoffRaw) : time()),
+        F_CREATED_AT      => leadFormatDate($handoffRaw !== '' ? leadParseTime($handoffRaw) : time()),
         F_TOPIC           => $any(['topic']),
         F_INTEREST        => $any(['interest']),
     ];

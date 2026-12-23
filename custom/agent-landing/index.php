@@ -1,7 +1,14 @@
 <?php
+// პირადი ლინკი: /custom/agent-landing/?k=<გასაღები> (custom/agent-links). page.php ამოწმებს ლინკს და პაროლს და
+// ავსებს $agentLink-ს; შეუსვლელ ბრაუზერს პაროლის ფანჯარას აჩვენებს. ?k-ის გარეშე ეს ბლოკი არ სრულდება და
+// საერთო ფორმა ისევე მუშაობს, როგორც მანამდე.
+$agentLink = null;
+if (isset($_GET['k'])) {
+    require $_SERVER['DOCUMENT_ROOT'] . '/custom/agent-links/page.php';
+}
 header('Content-Type: text/html; charset=utf-8');
 $logoUrl = 'assets/logo.png';
-$apiUrl  = '/rest/public/addAgentLead.php';
+$apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlencode($agentLink['TOKEN']) : '');
 ?>
 <!DOCTYPE html>
 <html lang="ka">
@@ -524,6 +531,9 @@ $apiUrl  = '/rest/public/addAgentLead.php';
     <header class="brand">
       <img src="<?= htmlspecialchars($logoUrl, ENT_QUOTES, 'UTF-8') ?>" alt="მონოლით ჯგუფი">
       <p>აგენტებისა და ბროკერებისთვის</p>
+      <?php if ($agentLink): ?>
+        <p><?= htmlspecialchars($agentLink['AGENCY'], ENT_QUOTES, 'UTF-8') ?> · <a href="?k=<?= htmlspecialchars($agentLink['TOKEN'], ENT_QUOTES, 'UTF-8') ?>&amp;logout=1" style="color: inherit;">გასვლა</a></p>
+      <?php endif ?>
     </header>
 
     <section class="panel" aria-label="აგენტის ფორმა">
@@ -551,12 +561,15 @@ $apiUrl  = '/rest/public/addAgentLead.php';
         </div>
 
         <div class="section-label">სააგენტო / აგენტი</div>
+        <?php if (!$agentLink): ?>
         <p class="field-note">საკმარისია სააგენტოს ან აგენტის მითითება.</p>
+        <?php endif ?>
 
         <div class="grid-2">
           <div class="field">
             <label for="agency">სააგენტო</label>
-            <input type="text" id="agency" name="agency" autocomplete="off" placeholder="სააგენტოს დასახელება">
+            <?php // პირად ლინკზე სააგენტო რეესტრიდან მოდის და არ იცვლება (სერვერიც მას წერს, ველში ჩაწერილს არა) ?>
+            <input type="text" id="agency" name="agency" autocomplete="off" placeholder="სააგენტოს დასახელება"<?= $agentLink ? ' value="' . htmlspecialchars($agentLink['AGENCY'], ENT_QUOTES, 'UTF-8') . '" readonly style="background: #eef2f5; color: #5a7388;"' : '' ?>>
           </div>
           <div class="field">
             <label for="agent">აგენტი</label>
