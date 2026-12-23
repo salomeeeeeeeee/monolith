@@ -4,11 +4,11 @@
  *
  *   /custom/agent-landing/?k=<გასაღები>            პირადი ფორმა პაროლით (გვერდს page.php ამზადებს)
  *   /rest/public/addAgentLead.php?link=<გასაღები>  იგივე API: სააგენტო რეესტრიდან მოდის, IP ლოგში იწერება
- *   /custom/agent-links/                           მართვის გვერდი (მხოლოდ ადმინი): გენერაცია, პაროლი, გათიშვა, ლოგი
+ *   /custom/agent-links/                           მართვის გვერდი (ადმინი + AGENT_LINKS_MANAGER_IDS): გენერაცია, პაროლი, გათიშვა, ლოგი
  *
  * საერთო ფორმა (/custom/agent-landing/ გასაღების გარეშე) უცვლელად მუშაობს.
  * მონაცემები საკუთარ ცხრილებშია (mono_agent_link, _session, _log) და პორტალის სიებში არ ჩანს.
- * მიმდინარე პაროლი მართვის გვერდზე ჩანს (ველი PASS_PLAIN, მხოლოდ ადმინისთვის); შესვლისას ჰეშით (PASS_HASH) მოწმდება.
+ * მიმდინარე პაროლი მართვის გვერდზე ჩანს (ველი PASS_PLAIN, მხოლოდ მართვის გვერდის მომხმარებლებისთვის); შესვლისას ჰეშით (PASS_HASH) მოწმდება.
  *
  * ლინკი მუშაობს, თუ ჩართულია და სააგენტოს რეესტრში ერთი მაინც აქტიური ჩანაწერი აქვს; სააგენტო რეესტრში
  * დასახელებით იძებნება (რეგისტრი და ზედმეტი ჰარები არ ითვლება), ისევე როგორც აგენტების მოდულში.
@@ -29,9 +29,45 @@ const AGENT_LINKS_MAX_FAILS       = 5;
 const AGENT_LINKS_LOCK_MINUTES    = 15;
 const AGENT_LINKS_PASSWORD_LENGTH = 10;
 
+// მართვის გვერდს (/custom/agent-links/) ადმინების გარდა ხსნიან: ნუკი პაიჭაძე (9), ლევან არქანია (12).
+// იგივე სია ხედავს დილზე ფორმის IP-ის ველს (custom/setup/agentLeadFields.php). მოთხოვნა 2026-12-23.
+const AGENT_LINKS_MANAGER_IDS = [9, 12];
+
+// პირადი ფორმის რეფერალის ჩამონათვალები - დილის არსებული ველების მნიშვნელობები (წესები: rest/public/addAgentLead.php)
+const AGENT_LINKS_F_PROJECT       = 'UF_CRM_1779276363555'; // დილი: რომელი პროექტით დაინტერესდა
+const AGENT_LINKS_F_PROPERTY_TYPE  = 'UF_CRM_1779276558335'; // დილი: რა ტიპის ფართით დაინტერესდა
+
 const AGENT_LINKS_T_LINK    = 'mono_agent_link';
 const AGENT_LINKS_T_SESSION = 'mono_agent_link_session';
 const AGENT_LINKS_T_LOG     = 'mono_agent_link_log';
+
+/** მართვის გვერდის წვდომა: ადმინი ან AGENT_LINKS_MANAGER_IDS-ის მომხმარებელი. */
+function agentLinksCanManage()
+{
+    global $USER;
+    if (!is_object($USER) || !$USER->IsAuthorized()) {
+        return false;
+    }
+    return $USER->IsAdmin() || in_array((int)$USER->GetID(), AGENT_LINKS_MANAGER_IDS, true);
+}
+
+/** დილის სიის ტიპის ველის მნიშვნელობები: ID => დასახელება (ფორმის ჩამონათვალისთვის და შემოწმებისთვის). */
+function agentLinksDealEnum($fieldName)
+{
+    static $cache = [];
+    if (isset($cache[$fieldName])) {
+        return $cache[$fieldName];
+    }
+    $cache[$fieldName] = [];
+    $field = \CUserTypeEntity::GetList([], ['ENTITY_ID' => 'CRM_DEAL', 'FIELD_NAME' => (string)$fieldName])->Fetch();
+    if ($field) {
+        $res = \CUserFieldEnum::GetList(['SORT' => 'ASC', 'ID' => 'ASC'], ['USER_FIELD_ID' => (int)$field['ID']]);
+        while ($row = $res->Fetch()) {
+            $cache[$fieldName][(int)$row['ID']] = (string)$row['VALUE'];
+        }
+    }
+    return $cache[$fieldName];
+}
 
 /* ------------------------------------------------------------------ */
 /* ბაზა                                                                */
@@ -363,7 +399,7 @@ function agentLinksClientIp()
     ];
 }
 
-/** ლოგის ჩანაწერი. მოქმედებები: login, login_fail, lock, logout, lead, blocked. შეცდომა ფორმას არ აჩერებს. */
+/** ლოგის ჩანაწერი. მოქმედებები: login, login_fail, lock, logout, lead, referral, blocked. შეცდომა ფორმას არ აჩერებს. */
 function agentLinksLog($linkId, $agencyName, $action, array $extra = [])
 {
     try {

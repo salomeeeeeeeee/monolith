@@ -1,6 +1,7 @@
 <?php
 /**
- * აგენტის პირადი ლინკების მართვა - https://crm.monolith.ge/custom/agent-links/ (მხოლოდ ადმინი, მენიუში არ ჩანს).
+ * აგენტის პირადი ლინკების მართვა - https://crm.monolith.ge/custom/agent-links/ (ადმინი და lib.php-ის
+ * AGENT_LINKS_MANAGER_IDS). იხსნება აგენტების მოდულის ჩანართიდანაც (/custom/agents/, იქ ?embed=1-ით, სათაურის გარეშე).
  * რეესტრის (სია 24) თითო სააგენტოზე: ლინკის და პაროლის გენერაცია, ახალი პაროლი, გათიშვა, წაშლა;
  * ორი ჩანართი: "სააგენტოები" (მიმდინარე პაროლი, ვინ დააგენერირა ლინკი და ვინ შეცვალა პაროლი, აგენტისთვის გასაგზავნი
  * ტექსტი) და "ლოგი" - ვინ, როდის, რომელი IP-დან და რა მოწყობილობით შევიდა, რომელი ლიდი გააგზავნა.
@@ -17,11 +18,13 @@ if (!$USER->IsAuthorized()) {
     LocalRedirect('/auth/?backurl=' . urlencode($APPLICATION->GetCurPageParam()));
 }
 header('Content-Type: text/html; charset=utf-8');
-if (!$USER->IsAdmin()) {
+if (!agentLinksCanManage()) {
     http_response_code(403);
-    echo 'ეს გვერდი მხოლოდ ადმინისტრატორისთვისაა.';
+    echo 'ამ გვერდზე წვდომა არ გაქვთ.';
     exit;
 }
+// აგენტების მოდულის ჩანართში (iframe) გვერდი საკუთარი სათაურის გარეშე იხატება
+$embed = isset($_GET['embed']);
 
 $installFailed = agentLinksInstall();
 $registry = agentLinksRegistry();
@@ -55,6 +58,7 @@ $actionNames = [
     'lock'       => 'დაიბლოკა (არასწორი პაროლები)',
     'logout'     => 'გასვლა',
     'lead'       => 'ლიდი გაიგზავნა',
+    'referral'   => 'რეფერალი გაიგზავნა',
     'blocked'    => 'დაკავებული ნომერი',
 ];
 
@@ -177,8 +181,10 @@ function agentLinksPageLinkButtons(array $link, $baseUrl)
   </style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap"<?= $embed ? ' style="padding-top: 4px;"' : '' ?>>
+  <?php if (!$embed): ?>
   <h1>აგენტის პირადი ლინკები</h1>
+  <?php endif ?>
   <p class="lead">
     აგენტების რეესტრის თითო სააგენტოს თავისი ლინკი და პაროლი აქვს აგენტის ფორმაზე. პირად ლინკზე სააგენტოს
     დასახელება რეესტრიდან მოდის და ხელით არ იცვლება. ლინკი მუშაობს, სანამ ჩართულია და სააგენტოს რეესტრში

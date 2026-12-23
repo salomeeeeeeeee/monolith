@@ -1,6 +1,6 @@
 <?php
 /**
- * აგენტის პირადი ლინკების მართვის მოქმედებები (მხოლოდ ადმინი). index.php აგზავნის JSON-ს: {action, ...}.
+ * აგენტის პირადი ლინკების მართვის მოქმედებები (ადმინი და AGENT_LINKS_MANAGER_IDS). index.php აგზავნის JSON-ს: {action, ...}.
  *   generate {key}          ახალი ლინკი და პაროლი სააგენტოსთვის
  *   generateAll             ლინკი ყველა აქტიურ სააგენტოს, რომელსაც ჯერ არ აქვს
  *   password {id}           ახალი პაროლი (ძველი შესვლები უქმდება)
@@ -35,7 +35,7 @@ function agentLinksApiFullUrl($token)
 }
 
 global $USER;
-if (!is_object($USER) || !$USER->IsAuthorized() || !$USER->IsAdmin()) {
+if (!agentLinksCanManage()) {
     agentLinksApiError('წვდომა არ გაქვთ', 403);
 }
 if (!check_bitrix_sessid()) {

@@ -49,6 +49,20 @@ const AGENT_LEAD_ID_PASSPORT      = 'passport';
 const AGENT_LEAD_C_PERSONAL_ID    = "UF_CRM_1781244744534"; // კონტაქტი: პირადი ნომერი
 const AGENT_LEAD_C_PASSPORT       = "UF_CRM_1790776088";    // კონტაქტი: პასპორტის ნომერი
 
+// პირადი ლინკის ფორმა (custom/agent-links, 2026-12-23): Fix-ის ნაცვლად სავალდებულო "ლიდის ტიპი".
+//   fixation - ლიდის ფიქსაცია: სახელი და ტელეფონი; პირადი / პასპორტის ნომერი არ მოითხოვება
+//   referral - რეფერალი: დამატებით პირადი / პასპორტის ნომერი (სავალდებულო) და, სურვილისამებრ, პროექტი,
+//              უძრავი ქონების ტიპი (დილის ველების ჩამონათვალიდან), ბლოკი, სართული, უძრავი ქონების №
+// საერთო ფორმა (ლინკის გარეშე) ძველი წესით მუშაობს: Fix და სავალდებულო პირადი ნომერი.
+// ველები იქმნება custom/setup/agentLeadFields.php-ით; ტიპის მნიშვნელობა XML_ID-ით იძებნება.
+const AGENT_LEAD_F_TYPE           = "UF_CRM_AGENT_LEAD_TYPE";
+const AGENT_LEAD_TYPE_NAMES       = ['fixation' => 'ლიდის ფიქსაცია', 'referral' => 'რეფერალი'];
+const AGENT_LEAD_REFERRAL_MAX_LEN = 50;
+
+// IP, საიდანაც ფორმა გაიგზავნა - დილზე იწერება; ველს ხედავენ მხოლოდ ადმინები, ნუკი და ლევანი
+// (უფლება: custom/setup/agentLeadFields.php). კომენტარში და ტაიმლაინში IP არ იწერება.
+const AGENT_LEAD_F_IP             = "UF_CRM_AGENT_LEAD_IP";
+
 // ავტომატურად შექმნილი დილის ნიშანი - მისი წყარო მენეჯერს ვერ შეცვლის (local/php_interface/deal_source_lock.php)
 const AGENT_LEAD_ORIGINATOR_ID    = 'monolith_auto';
 const AGENT_LEAD_ORIGIN_ID        = 'agent_form';
@@ -468,9 +482,42 @@ function agentLeadIdLine($idType, $idNumber)
     return ($idType === AGENT_LEAD_ID_PASSPORT ? 'პასპორტის ნომერი: ' : 'პირადი ნომერი: ') . $idNumber;
 }
 
-function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '', $idLine = '')
+/** მოკლე ტექსტური ველი ფორმიდან (ბლოკი, სართული, №): ერთ ხაზად, AGENT_LEAD_REFERRAL_MAX_LEN სიმბოლომდე. */
+function agentLeadShortText($input, array $keys)
 {
-    $lines = [];
+    $value = agentLeadPick($input, $keys);
+    if (!is_string($value)) {
+        return '';
+    }
+    return mb_substr(trim((string)preg_replace('/\s+/u', ' ', $value)), 0, AGENT_LEAD_REFERRAL_MAX_LEN);
+}
+
+/** "ლიდის ტიპი" ველის მნიშვნელობის ID (XML_ID = fixation / referral); 0, თუ ველი ჯერ არ არის შექმნილი. */
+function agentLeadTypeEnumId($leadType)
+{
+    $field = CUserTypeEntity::GetList([], ['ENTITY_ID' => 'CRM_DEAL', 'FIELD_NAME' => AGENT_LEAD_F_TYPE])->Fetch();
+    if (!$field) {
+        return 0;
+    }
+    $row = CUserFieldEnum::GetList([], ['USER_FIELD_ID' => (int)$field['ID'], 'XML_ID' => (string)$leadType])->Fetch();
+    return $row ? (int)$row['ID'] : 0;
+}
+
+/** IP, საიდანაც მოთხოვნა მოვიდა; თუ X-Forwarded-For სხვა მისამართს აჩვენებს, ისიც ემატება. */
+function agentLeadClientIp()
+{
+    $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    $forwarded = trim((string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+    if ($forwarded !== '' && $forwarded !== $ip) {
+        $ip .= ' (გადამისამართებით: ' . $forwarded . ')';
+    }
+    return mb_substr($ip, 0, 250);
+}
+
+/** $headLines - კომენტარის პირველი ხაზები (ლიდის ტიპი), $extraLines - რეფერალის ხაზები (პროექტი, ბლოკი ...). */
+function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '', $idLine = '', array $headLines = [], array $extraLines = [])
+{
+    $lines = $headLines;
     if ($leadStatus !== '') {
         $lines[] = 'ლიდის სტატუსი: ' . ($leadStatus === AGENT_LEAD_STATUS_FIX
             ? 'Fix (სეილი დაუკავშირდება, აგენტიც ემუშავება კლიენტს)'
@@ -478,6 +525,9 @@ function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '
     }
     if ($idLine !== '') {
         $lines[] = $idLine;
+    }
+    foreach ($extraLines as $line) {
+        $lines[] = $line;
     }
     if ($agency !== '') {
         $lines[] = 'სააგენტო: ' . $agency;
@@ -491,9 +541,9 @@ function agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus = '
     return implode("\n", $lines);
 }
 
-function agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus = '', $idLine = '')
+function agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus = '', $idLine = '', array $headLines = [], array $extraLines = [])
 {
-    $text = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus, $idLine);
+    $text = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus, $idLine, $headLines, $extraLines);
     if ($text === '') {
         return '';
     }
@@ -604,13 +654,63 @@ if ($clientName !== '' && ($firstName === '' && $lastName === '')) {
     $lastName  = trim((string)($parts[1] ?? ''));
 }
 
+// პირადი ლინკი: ლიდის ტიპი სავალდებულოა. ძველი (განახლებამდე გახსნილი) გვერდი ტიპს არ აგზავნის.
+$leadType = '';
+if ($agentLink) {
+    $leadType = strtolower((string)agentLeadShortText($input, ['lead_type', 'leadType']));
+    if (!isset(AGENT_LEAD_TYPE_NAMES[$leadType])) {
+        agentLeadRespond([
+            'status'  => 400,
+            'message' => 'აირჩიეთ ლიდის ტიპი: ლიდის ფიქსაცია ან რეფერალი. თუ არჩევანი არ ჩანს, გადატვირთეთ გვერდი.',
+        ], 400);
+    }
+}
+$isReferral = $leadType === 'referral';
+
 if ($firstName === '' && $lastName === '' && $clientName === '') {
     agentLeadRespond(['status' => 400, 'message' => 'კლიენტის სახელი/გვარი სავალდებულოა'], 400);
 }
 
-[$idNumber, $idError] = agentLeadNormalizeIdNumber($idType, is_array($idNumberRaw) ? '' : $idNumberRaw);
-if ($idError !== '') {
-    agentLeadRespond(['status' => 400, 'message' => $idError], 400);
+// პირადი / პასპორტის ნომერი: საერთო ფორმაზე და რეფერალზე სავალდებულოა, ლიდის ფიქსაციაზე არ მოითხოვება
+$idNumber = '';
+if (!$agentLink || $isReferral) {
+    [$idNumber, $idError] = agentLeadNormalizeIdNumber($idType, is_array($idNumberRaw) ? '' : $idNumberRaw);
+    if ($idError !== '') {
+        agentLeadRespond(['status' => 400, 'message' => $idError], 400);
+    }
+}
+
+// რეფერალი: პროექტი და ქონების ტიპი დილის ველების ჩამონათვალიდან (ID მოწმდება), დანარჩენი - ტექსტი. არცერთი არ არის სავალდებულო.
+$referralLines = [];
+$referralDealFields = [];
+if ($isReferral) {
+    $lists = [
+        ['პროექტი', AGENT_LINKS_F_PROJECT, ['project_id', 'projectId']],
+        ['უძრავი ქონების ტიპი', AGENT_LINKS_F_PROPERTY_TYPE, ['property_type_id', 'propertyTypeId']],
+    ];
+    foreach ($lists as [$label, $fieldName, $keys]) {
+        $enumId = (int)agentLeadShortText($input, $keys);
+        if ($enumId <= 0) {
+            continue;
+        }
+        $options = agentLinksDealEnum($fieldName);
+        if (!isset($options[$enumId])) {
+            agentLeadRespond(['status' => 400, 'message' => $label . ': აირჩიეთ მნიშვნელობა ჩამონათვალიდან'], 400);
+        }
+        $referralDealFields[$fieldName] = $enumId;
+        $referralLines[] = $label . ': ' . $options[$enumId];
+    }
+    $texts = [
+        ['ბლოკი', ['block']],
+        ['სართული', ['floor']],
+        ['უძრავი ქონების №', ['property_no', 'propertyNo']],
+    ];
+    foreach ($texts as [$label, $keys]) {
+        $value = agentLeadShortText($input, $keys);
+        if ($value !== '') {
+            $referralLines[] = $label . ': ' . $value;
+        }
+    }
 }
 
 if (empty($phones)) {
@@ -656,8 +756,11 @@ if ($displayName === '') {
 
 $idLine = agentLeadIdLine($idType, $idNumber);
 $idField = $idType === AGENT_LEAD_ID_PASSPORT ? AGENT_LEAD_C_PASSPORT : AGENT_LEAD_C_PERSONAL_ID;
-$comments = agentLeadBuildComments($agency, $agent, $agencyComment, $leadStatus, $idLine);
-$commentsHtml = agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $leadStatus, $idLine);
+// პირად ლინკზე Fix აღარ არის: "ლიდის სტატუსის" ხაზის ნაცვლად კომენტარი ლიდის ტიპით იწყება
+$commentStatus = $agentLink ? '' : $leadStatus;
+$commentHead = $leadType !== '' ? ['ლიდის ტიპი: ' . AGENT_LEAD_TYPE_NAMES[$leadType]] : [];
+$comments = agentLeadBuildComments($agency, $agent, $agencyComment, $commentStatus, $idLine, $commentHead, $referralLines);
+$commentsHtml = agentLeadBuildCommentsHtml($agency, $agent, $agencyComment, $commentStatus, $idLine, $commentHead, $referralLines);
 
 global $USER;
 $authorizedHere = false;
@@ -691,7 +794,7 @@ if ($contactId > 0) {
     }
     // პირადი / პასპორტის ნომერი - მხოლოდ თუ კონტაქტზე ჯერ არ წერია
     global $USER_FIELD_MANAGER;
-    if (trim((string)$USER_FIELD_MANAGER->GetUserFieldValue('CRM_CONTACT', $idField, $contactId)) === '') {
+    if ($idNumber !== '' && trim((string)$USER_FIELD_MANAGER->GetUserFieldValue('CRM_CONTACT', $idField, $contactId)) === '') {
         $contactFields[$idField] = $idNumber;
     }
 
@@ -741,8 +844,10 @@ if ($contactId > 0) {
         'ASSIGNED_BY_ID' => $assignedById,
         'OPENED'         => 'Y',
         'FM'             => ['PHONE' => $fmPhones],
-        $idField         => $idNumber,
     ];
+    if ($idNumber !== '') {
+        $contactFields[$idField] = $idNumber;
+    }
 
     $contact = new CCrmContact(false);
     $contactId = $contact->Add($contactFields, true, [
@@ -781,8 +886,20 @@ $dealFields = [
     'ORIGINATOR_ID'  => AGENT_LEAD_ORIGINATOR_ID,
     'ORIGIN_ID'      => AGENT_LEAD_ORIGIN_ID,
 ];
-if ($isFix) {
+if ($isFix && !$agentLink) {
     $dealFields[AGENT_LEAD_F_FIX] = AGENT_LEAD_FIX_ENUM_ID;
+}
+// პირადი ლინკი: ლიდის ტიპი და, რეფერალზე, არჩეული პროექტი / ქონების ტიპი ("რომლით დაინტერესდა" ველებში)
+if ($leadType !== '') {
+    $typeEnumId = agentLeadTypeEnumId($leadType);
+    if ($typeEnumId > 0) {
+        $dealFields[AGENT_LEAD_F_TYPE] = $typeEnumId;
+    }
+    $dealFields += $referralDealFields;
+}
+$clientIp = agentLeadClientIp();
+if ($clientIp !== '') {
+    $dealFields[AGENT_LEAD_F_IP] = $clientIp;
 }
 
 $deal = new CCrmDeal(false);
@@ -805,7 +922,7 @@ if (!is_numeric($dealId) || $dealId <= 0) {
 
 // პირადი ლინკით შექმნილი ლიდი: ვინ, რომელი IP-დან (ჩანს /custom/agent-links/ გვერდის ლოგში)
 if ($agentLink) {
-    agentLinksLog($agentLink['ID'], $agentLink['AGENCY'], 'lead', ['DEAL_ID' => (int)$dealId, 'INFO' => implode(', ', $phones)]);
+    agentLinksLog($agentLink['ID'], $agentLink['AGENCY'], $isReferral ? 'referral' : 'lead', ['DEAL_ID' => (int)$dealId, 'INFO' => implode(', ', $phones)]);
 }
 
 // ტაიმლაინის კომენტარი - UI-ში ეს ჩანს, არა მხოლოდ COMMENTS ველი
@@ -878,7 +995,8 @@ if ($authorizedHere) {
 
 $response = [
     'status'         => 200,
-    'message'        => 'დილი წარმატებით შეიქმნა',
+    'message'        => $agentLink ? ($isReferral ? 'რეფერალი გაიგზავნა' : 'ლიდი გაიგზავნა') : 'დილი წარმატებით შეიქმნა',
+    'leadType'       => $leadType,
     'dealCreated'    => true,
     'contactCreated' => $contactCreated,
     'dealId'         => (int)$dealId,

@@ -9,6 +9,11 @@ if (isset($_GET['k'])) {
 header('Content-Type: text/html; charset=utf-8');
 $logoUrl = 'assets/logo.png';
 $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlencode($agentLink['TOKEN']) : '');
+// პირადი ლინკის ფორმა (2026-12-23): Fix-ის ნაცვლად სავალდებულო "ლიდის ტიპი" - ლიდის ფიქსაცია (სახელი, ტელეფონი)
+// ან რეფერალი (დამატებით პირადი / პასპორტის ნომერი და უძრავი ქონების ველები); ღილაკი: "ლიდის გაგზავნა" /
+// "რეფერალის გაგზავნა". ჩამონათვალები დილის ველებიდან მოდის. საერთო ფორმა უცვლელია. წესები: addAgentLead.php
+$linkProjects      = $agentLink ? agentLinksDealEnum(AGENT_LINKS_F_PROJECT) : [];
+$linkPropertyTypes = $agentLink ? agentLinksDealEnum(AGENT_LINKS_F_PROPERTY_TYPE) : [];
 ?>
 <!DOCTYPE html>
 <html lang="ka">
@@ -134,6 +139,7 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
 
     input[type="text"],
     input[type="tel"],
+    select,
     textarea {
       width: 100%;
       border: 1px solid var(--line);
@@ -148,6 +154,7 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
     }
 
     input:focus,
+    select:focus,
     textarea:focus {
       border-color: var(--steel);
       background: var(--white);
@@ -359,6 +366,19 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
       gap: 14px;
     }
 
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+
+    .lead-type {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
     .id-type {
       display: flex;
       flex-wrap: wrap;
@@ -521,7 +541,8 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
     @media (max-width: 640px) {
       .page { width: min(100% - 20px, 720px); padding: 24px 0 40px; }
       .panel { padding: 22px 18px 18px; border-radius: 18px; }
-      .grid-2 { grid-template-columns: 1fr; gap: 0; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; gap: 0; }
+      .lead-type { grid-template-columns: 1fr; }
       .lead-status { grid-template-columns: 1fr; }
     }
   </style>
@@ -538,6 +559,20 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
 
     <section class="panel" aria-label="აგენტის ფორმა">
       <form id="agentLeadForm" novalidate>
+        <?php if ($agentLink): ?>
+        <div class="section-label">ლიდის ტიპი <span class="req">*</span></div>
+        <div class="lead-type" role="radiogroup" aria-label="ლიდის ტიპი">
+          <label class="status-option">
+            <input type="radio" name="lead_type" value="fixation">
+            <span class="status-title">ლიდის ფიქსაცია</span>
+          </label>
+          <label class="status-option">
+            <input type="radio" name="lead_type" value="referral">
+            <span class="status-title">რეფერალი</span>
+          </label>
+        </div>
+        <?php endif ?>
+
         <div class="section-label">კლიენტი</div>
 
         <div class="field">
@@ -545,7 +580,8 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
           <input type="text" id="clientName" name="client_name" autocomplete="name" placeholder="მაგ. გიორგი ბერიძე" required>
         </div>
 
-        <div class="field">
+        <?php // პირად ლინკზე ეს ველი მხოლოდ რეფერალზე ჩანს (syncLeadType) ?>
+        <div class="field" id="idField"<?= $agentLink ? ' hidden' : '' ?>>
           <label for="clientIdNumber">კლიენტის პირადი ნომერი ან პასპორტის ნომერი <span class="req">*</span></label>
           <div class="id-type" role="radiogroup" aria-label="დოკუმენტის ტიპი">
             <label class="id-type-option"><input type="radio" name="id_type" value="personal" checked> პირადი ნომერი</label>
@@ -559,6 +595,46 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
           <div class="phones" id="phonesList"></div>
           <button type="button" class="btn-add" id="addPhoneBtn">+ ტელეფონის დამატება</button>
         </div>
+
+        <?php if ($agentLink): ?>
+        <div id="referralFields" hidden>
+          <div class="section-label">უძრავი ქონება</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="projectId">პროექტი</label>
+              <select id="projectId" name="project_id">
+                <option value="">აირჩიეთ</option>
+                <?php foreach ($linkProjects as $id => $name): ?>
+                <option value="<?= (int)$id ?>"><?= htmlspecialchars($name, ENT_QUOTES, 'UTF-8') ?></option>
+                <?php endforeach ?>
+              </select>
+            </div>
+            <div class="field">
+              <label for="propertyTypeId">უძრავი ქონების ტიპი</label>
+              <select id="propertyTypeId" name="property_type_id">
+                <option value="">აირჩიეთ</option>
+                <?php foreach ($linkPropertyTypes as $id => $name): ?>
+                <option value="<?= (int)$id ?>"><?= htmlspecialchars($name, ENT_QUOTES, 'UTF-8') ?></option>
+                <?php endforeach ?>
+              </select>
+            </div>
+          </div>
+          <div class="grid-3">
+            <div class="field">
+              <label for="block">ბლოკი</label>
+              <input type="text" id="block" name="block" autocomplete="off" maxlength="50">
+            </div>
+            <div class="field">
+              <label for="floor">სართული</label>
+              <input type="text" id="floor" name="floor" autocomplete="off" maxlength="50">
+            </div>
+            <div class="field">
+              <label for="propertyNo">უძ. ქონების #</label>
+              <input type="text" id="propertyNo" name="property_no" autocomplete="off" maxlength="50">
+            </div>
+          </div>
+        </div>
+        <?php endif ?>
 
         <div class="section-label">სააგენტო / აგენტი</div>
         <?php if (!$agentLink): ?>
@@ -582,6 +658,9 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
           <textarea id="agencyComment" name="agency_comment" placeholder="დამატებითი ინფორმაცია კლიენტზე ან მოთხოვნაზე"></textarea>
         </div>
 
+        <?php if ($agentLink): ?>
+        <p class="field-note" style="margin: 0;">მონოლითის გაყიდვების მენეჯერი ყველა კლიენტს დაუკავშირდება.</p>
+        <?php else: ?>
         <div class="section-label">ლიდის სტატუსი</div>
 
         <p class="field-note">მონოლითის გაყიდვების მენეჯერი ყველა კლიენტს დაუკავშირდება.</p>
@@ -593,8 +672,9 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
             <span class="status-desc">კლიენტთან მეც ვმუშაობ - დავურეკავ და დეტალურად გავაცნობ კომპანიას. თუ არ მონიშნავთ, კლიენტს სრულად გაყიდვების მენეჯერი მოემსახურება.</span>
           </label>
         </div>
+        <?php endif ?>
 
-        <button type="submit" class="btn-submit" id="submitBtn">დილის შექმნა</button>
+        <button type="submit" class="btn-submit" id="submitBtn"><?= $agentLink ? 'ლიდის გაგზავნა' : 'დილის შექმნა' ?></button>
         <div class="status" id="statusBox" role="status" aria-live="polite"></div>
       </form>
     </section>
@@ -653,6 +733,36 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
       const agentInput = document.getElementById('agent');
       const idInput = document.getElementById('clientIdNumber');
       const idTypeInputs = Array.from(form.querySelectorAll('input[name="id_type"]'));
+
+      // ── პირადი ლინკი: ლიდის ტიპი ─────────────────────────────────────────
+      // fixation - ლიდის ფიქსაცია (სახელი, ტელეფონი); referral - რეფერალი (+ პირადი / პასპორტის ნომერი, უძრავი ქონება)
+      const LINK_MODE = <?= $agentLink ? 'true' : 'false' ?>;
+      const leadTypeInputs = Array.from(form.querySelectorAll('input[name="lead_type"]'));
+
+      function leadType() {
+        const checked = leadTypeInputs.find(function (input) { return input.checked; });
+        return checked ? checked.value : '';
+      }
+
+      function submitLabel() {
+        if (!LINK_MODE) return 'დილის შექმნა';
+        return leadType() === 'referral' ? 'რეფერალის გაგზავნა' : 'ლიდის გაგზავნა';
+      }
+
+      function syncLeadType() {
+        if (!LINK_MODE) return;
+        const referral = leadType() === 'referral';
+        document.getElementById('idField').hidden = !referral;
+        document.getElementById('referralFields').hidden = !referral;
+        submitBtn.textContent = submitLabel();
+      }
+
+      leadTypeInputs.forEach(function (input) {
+        input.addEventListener('change', function () {
+          clearStatus();
+          syncLeadType();
+        });
+      });
 
       // ფორმის ერთი შევსების ID: დაკავებულ ნომერზე სერვერი ერთ ჩანაწერს წერს სიაში
       // "აგენტის ფორმა - დაბლოკილი ნომრები" და გაგზავნის ცდისას იმავეს ავსებს
@@ -1130,15 +1240,21 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
         const agency = agencyInput.value.trim();
         const agent = agentInput.value.trim();
         const agencyComment = document.getElementById('agencyComment').value.trim();
-        const leadStatus = document.getElementById('leadFix').checked ? 'fix' : 'contact';
+        const type = leadType();
+        const referral = type === 'referral';
         const idValue = normalizeIdValue(idInput.value);
-        const idMessage = idError(idValue);
+        // პირად ლინკზე პირადი / პასპორტის ნომერი მხოლოდ რეფერალზე მოითხოვება
+        const idMessage = !LINK_MODE || referral ? idError(idValue) : '';
         const phoneRows = Array.from(phonesList.querySelectorAll('.phone-row'));
         const phones = phoneRows
           .map(function (row) { return rowPhone(row); })
           .filter(Boolean);
         const busyRow = phoneRows.find(function (row) { return row.dataset.busy === '1'; });
 
+        if (LINK_MODE && !type) {
+          showStatus('err', 'გთხოვთ აირჩიოთ ლიდის ტიპი: ლიდის ფიქსაცია ან რეფერალი.');
+          return;
+        }
         if (!clientName) {
           showStatus('err', 'გთხოვთ მიუთითოთ კლიენტის სახელი/გვარი.');
           return;
@@ -1167,6 +1283,30 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
           showStatus('err', 'გთხოვთ მიუთითოთ სააგენტო ან აგენტი.');
           return;
         }
+        const payload = {
+          client_name: clientName,
+          phones: phones,
+          agency: agency,
+          agent: agent,
+          agency_comment: agencyComment
+        };
+        if (!LINK_MODE) {
+          payload.id_type = idType();
+          payload.id_number = idValue;
+          payload.lead_status = document.getElementById('leadFix').checked ? 'fix' : 'contact';
+        } else {
+          payload.lead_type = type;
+          if (referral) {
+            payload.id_type = idType();
+            payload.id_number = idValue;
+            payload.project_id = document.getElementById('projectId').value;
+            payload.property_type_id = document.getElementById('propertyTypeId').value;
+            payload.block = document.getElementById('block').value.trim();
+            payload.floor = document.getElementById('floor').value.trim();
+            payload.property_no = document.getElementById('propertyNo').value.trim();
+          }
+        }
+
         submitBtn.disabled = true;
         submitBtn.textContent = 'იგზავნება...';
 
@@ -1174,16 +1314,7 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
           const response = await fetch(API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json; charset=utf-8' },
-            body: JSON.stringify({
-              client_name: clientName,
-              id_type: idType(),
-              id_number: idValue,
-              phones: phones,
-              agency: agency,
-              agent: agent,
-              agency_comment: agencyComment,
-              lead_status: leadStatus
-            })
+            body: JSON.stringify(payload)
           });
 
           const data = await response.json().catch(function () { return {}; });
@@ -1193,22 +1324,25 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
             throw new Error(data.message || 'შეცდომა დილის შექმნისას');
           }
 
-          showStatus('ok', 'დილი შეიქმნა წარმატებით' + (data.dealId ? ' (#' + data.dealId + ')' : '') + '.');
+          const done = LINK_MODE ? (referral ? 'რეფერალი გაიგზავნა' : 'ლიდი გაიგზავნა') : 'დილი შეიქმნა წარმატებით';
+          showStatus('ok', done + (data.dealId ? ' (#' + data.dealId + ')' : '') + '.');
           closeCountryMenu();
           form.reset();
           attemptId = newAttemptId();
           syncIdType();
+          syncLeadType();
           phonesList.innerHTML = '';
           createPhoneRow();
         } catch (error) {
-          showStatus('err', error.message || 'დილის შექმნა ვერ მოხერხდა.');
+          showStatus('err', error.message || (LINK_MODE ? 'გაგზავნა ვერ მოხერხდა.' : 'დილის შექმნა ვერ მოხერხდა.'));
         } finally {
           submitBtn.disabled = false;
-          submitBtn.textContent = 'დილის შექმნა';
+          submitBtn.textContent = submitLabel();
         }
       });
 
       syncIdType();
+      syncLeadType();
       createPhoneRow();
     })();
   </script>

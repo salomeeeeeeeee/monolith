@@ -8,6 +8,7 @@ define('NO_AGENT_STATISTIC', 'Y');
 
 require($_SERVER['DOCUMENT_ROOT'] . '/bitrix/modules/main/include/prolog_before.php');
 require_once __DIR__ . '/config.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/custom/agent-links/lib.php';
 
 global $USER, $APPLICATION;
 if (!$USER->IsAuthorized()) {
@@ -19,6 +20,8 @@ if (!agentsModuleCanAccess()) {
     echo 'აგენტების მოდულზე წვდომა არ გაქვთ.';
     exit;
 }
+// ჩანართი "აგენტის პირადი ლინკები" (/custom/agent-links/) ჩანს მხოლოდ მათთვის, ვისაც ის გვერდი ეხსნება
+$agentLinksTab = agentLinksCanManage();
 ?>
 <!DOCTYPE html>
 <html lang="ka">
@@ -109,10 +112,13 @@ if (!agentsModuleCanAccess()) {
     /* ── ჩანართების ნავიგაცია ── */
     .module-nav {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(<?= $agentLinksTab ? 5 : 4 ?>, 1fr);
       gap: 10px;
       margin-bottom: 22px;
     }
+    .nav-card[data-tab="links"].active { border-color: #38bdf8; }
+    .nav-card[data-tab="links"] b { color: #0369a1; }
+    .agent-links-frame { display: block; width: 100%; height: calc(100vh - 190px); min-height: 520px; border: 0; }
     @media (max-width: 800px) { .module-nav { grid-template-columns: repeat(2, 1fr); } }
     @media (max-width: 420px) { .module-nav { grid-template-columns: 1fr; } }
 
@@ -1577,6 +1583,12 @@ if (!agentsModuleCanAccess()) {
         <b>④ პროექტების დამატება</b>
         <small>დამატება, რედაქტირება, სია</small>
       </button>
+      <?php if ($agentLinksTab): ?>
+      <button type="button" class="nav-card" data-tab="links">
+        <b>⑤ აგენტის პირადი ლინკები</b>
+        <small>ლინკი, პაროლი, შესვლების ლოგი</small>
+      </button>
+      <?php endif ?>
     </nav>
 
     <div id="app-loading" class="app-loading" aria-live="polite">
@@ -1676,6 +1688,13 @@ if (!agentsModuleCanAccess()) {
         </div>
       </div>
     </div>
+
+    <?php if ($agentLinksTab): ?>
+    <?php // გვერდი ჩანართის პირველ გახსნაზე იტვირთება (switchTab), რომ მოდულის ჩატვირთვა არ შეანელოს ?>
+    <div id="tab-links" class="tab-panel">
+      <iframe class="agent-links-frame" id="agent-links-frame" title="აგენტის პირადი ლინკები" data-src="/custom/agent-links/?embed=1"></iframe>
+    </div>
+    <?php endif ?>
 
     <div id="tab-deal" class="tab-panel tab-panel-deal">
       <div class="deal-detail-section">
@@ -2268,6 +2287,10 @@ if (!agentsModuleCanAccess()) {
       if (tab === 'stats') renderReportTable();
       if (tab === 'projects') renderProjectsTable();
       if (tab === 'deal') renderDealDetail();
+      if (tab === 'links') {
+        const frame = $('agent-links-frame');
+        if (frame && !frame.getAttribute('src')) frame.setAttribute('src', frame.dataset.src);
+      }
     }
 
     function initTabs() {
