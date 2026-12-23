@@ -700,14 +700,17 @@ if ($isReferral) {
         $referralDealFields[$fieldName] = $enumId;
         $referralLines[] = $label . ': ' . $options[$enumId];
     }
+    // ტექსტური ველები კომენტარის გარდა დილის საკუთარ ველებშიც იწერება (ფილტრისა და სიის სვეტებისთვის).
+    // უძრავი ქონების "(მონოლითი)" ველებს არ ვეხებით: ისინი მიბმული ბინიდან ივსება (ინვოისი, ხელშეკრულება, რეპორტი).
     $texts = [
-        ['ბლოკი', ['block']],
-        ['სართული', ['floor']],
-        ['უძრავი ქონების №', ['property_no', 'propertyNo']],
+        ['ბლოკი', ['block'], 'UF_CRM_AGENT_REF_BLOCK'],
+        ['სართული', ['floor'], 'UF_CRM_AGENT_REF_FLOOR'],
+        ['უძრავი ქონების №', ['property_no', 'propertyNo'], 'UF_CRM_AGENT_REF_PROP_NO'],
     ];
-    foreach ($texts as [$label, $keys]) {
+    foreach ($texts as [$label, $keys, $fieldName]) {
         $value = agentLeadShortText($input, $keys);
         if ($value !== '') {
+            $referralDealFields[$fieldName] = $value;
             $referralLines[] = $label . ': ' . $value;
         }
     }

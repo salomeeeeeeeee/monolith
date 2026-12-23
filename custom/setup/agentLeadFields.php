@@ -7,6 +7,7 @@
  * 1. დილზე ქმნის ველებს:
  *      UF_CRM_AGENT_LEAD_TYPE - "აგენტის ლიდის ტიპი" (სია: ლიდის ფიქსაცია / რეფერალი; XML_ID fixation / referral)
  *      UF_CRM_AGENT_LEAD_IP   - "აგენტის ფორმა - IP მისამართი" (საიდან გაიგზავნა ფორმა)
+ *      UF_CRM_AGENT_REF_BLOCK / _FLOOR / _PROP_NO - რეფერალში მითითებული ბლოკი, სართული, უძრავი ქონების №
  *    ველებს ავსებს rest/public/addAgentLead.php; ბარათში ხელით არ იცვლება (EDIT_IN_LIST = N).
  * 2. IP-ის ველს მალავს: ხედავენ მხოლოდ ადმინები და custom/agent-links/lib.php-ის AGENT_LINKS_MANAGER_IDS
  *    (ნუკი, ლევანი). გამოიყენება პორტალის შიდა ფუნქცია "ველის ხილვადობა" (b_user_field_permission) -
@@ -49,6 +50,10 @@ $FIELDS = [
         'TYPE'       => 'string',
         'LABEL'      => 'აგენტის ფორმა - IP მისამართი',
     ],
+    // რეფერალში აგენტის მითითებული ქონება (პროექტი და ტიპი "რომლით დაინტერესდა" ველებში იწერება)
+    ['FIELD_NAME' => 'UF_CRM_AGENT_REF_BLOCK',   'TYPE' => 'string', 'LABEL' => 'რეფერალი - ბლოკი'],
+    ['FIELD_NAME' => 'UF_CRM_AGENT_REF_FLOOR',   'TYPE' => 'string', 'LABEL' => 'რეფერალი - სართული'],
+    ['FIELD_NAME' => 'UF_CRM_AGENT_REF_PROP_NO', 'TYPE' => 'string', 'LABEL' => 'რეფერალი - უძრავი ქონების №'],
 ];
 
 $stringSettings = ['SIZE' => 20, 'ROWS' => 1, 'REGEXP' => '', 'MIN_LENGTH' => 0, 'MAX_LENGTH' => 0, 'DEFAULT_VALUE' => ''];
@@ -205,7 +210,15 @@ if (!is_array($config)) {
                 if (!is_array($section['elements'] ?? null)) {
                     continue;
                 }
-                $index = array_search(AGENT_FIELDS_SETUP_CARD_AFTER, array_column($section['elements'], 'name'), true);
+                // ახალი ველი ამ სკრიპტის უკვე ჩასმული ველების შემდეგ დგება, თუ არადა "აგენტის Fix"-ის შემდეგ
+                $names = array_column($section['elements'], 'name');
+                $index = false;
+                foreach (array_merge(array_reverse(array_keys($report)), [AGENT_FIELDS_SETUP_CARD_AFTER]) as $anchor) {
+                    $index = array_search($anchor, $names, true);
+                    if ($index !== false) {
+                        break;
+                    }
+                }
                 if ($index !== false) {
                     array_splice($section['elements'], $index + 1, 0, $missing);
                     $placed = true;
