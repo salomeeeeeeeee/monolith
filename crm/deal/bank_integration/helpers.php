@@ -223,7 +223,9 @@ if (!function_exists('bankBogHttpRequest')) {
         $response = @file_get_contents($url, false, $context);
 
         $code = 0;
+        $responseHeaders = [];
         if (!empty($http_response_header) && is_array($http_response_header)) {
+            $responseHeaders = $http_response_header;
             foreach ($http_response_header as $line) {
                 if (preg_match('/^HTTP\/\S+\s+(\d+)/', $line, $m)) {
                     $code = (int)$m[1];
@@ -237,6 +239,7 @@ if (!function_exists('bankBogHttpRequest')) {
                 'body' => null,
                 'code' => $code,
                 'error' => 'request failed',
+                'headers' => $responseHeaders,
             ];
         }
 
@@ -245,6 +248,7 @@ if (!function_exists('bankBogHttpRequest')) {
             'body' => $response,
             'code' => $code,
             'error' => null,
+            'headers' => $responseHeaders,
         ];
     }
 }
@@ -383,9 +387,13 @@ if (!function_exists('bankBogFetchAccessToken')) {
     }
 }
 
+/**
+ * @param int|null $retryAfter ბანკის ლიმიტზე (HTTP 429): რამდენ წამში შეიძლება თავიდან ცდა, სხვა დროს null
+ */
 if (!function_exists('bankBogApiGet')) {
-    function bankBogApiGet($url, $accessToken, &$error = null)
+    function bankBogApiGet($url, $accessToken, &$error = null, &$retryAfter = null)
     {
+        $retryAfter = null;
         $res = bankBogHttpRequest($url, [
             'timeout' => 60,
             'headers' => [
@@ -395,6 +403,17 @@ if (!function_exists('bankBogApiGet')) {
 
         if ($res['body'] === null) {
             $error = $res['error'] ?: 'request failed';
+            return null;
+        }
+        if ($res['code'] === 429) {
+            // v2: ამონაწერზე წუთში 1 მოთხოვნაა დაშვებული (ანგარიში + ვალუტა); ბანკი Retry-After-ს წამებში აბრუნებს
+            $retryAfter = 60;
+            foreach (($res['headers'] ?? []) as $line) {
+                if (preg_match('/^Retry-After:\s*(\d+)/i', $line, $m)) {
+                    $retryAfter = (int)$m[1];
+                }
+            }
+            $error = "ბანკის ლიმიტი - ერთ ანგარიშზე წუთში ერთი მოთხოვნაა დაშვებული, სცადეთ {$retryAfter} წამში (API HTTP 429)";
             return null;
         }
         if ($res['code'] && $res['code'] >= 400) {
@@ -557,11 +576,35 @@ if (!function_exists('bankBogSkipReasonForRecord')) {
 }
 
 /**
- * ერთი ანგარიში+ვალუტის ამონაწერის ჩანაწერები.
- * ბანკი ერთ პასუხში მაქსიმუმ 1000 ჩანაწერს აბრუნებს (Count = სრული რაოდენობა);
- * დანარჩენი გვერდებად მოდის: statement/{iban}/{ccy}/{Id}/{page}. გვერდების რიგი
- * პირველ პასუხს ზუსტად არ ემთხვევა, ამიტომ ყველა გვერდი იკითხება და დუბლიკატებს
- * იმპორტი EntryId-ით ტოვებს.
+ * ბანკის პასუხის ველების სახელები ერთ ფორმაზე: ახალი v2 API ველებს პატარა ასოთი აბრუნებს
+ * (entryDate, senderDetails.name), ძველი დიდით აბრუნებდა (EntryDate). დანარჩენი კოდი
+ * დიდი ასოთი დაწყებულ სახელებს კითხულობს, ამიტომ ყველა გასაღების პირველი ასო დიდდება.
+ */
+if (!function_exists('bankBogPascalKeys')) {
+    function bankBogPascalKeys($value)
+    {
+        if (is_array($value)) {
+            return array_map('bankBogPascalKeys', $value);
+        }
+        if (is_object($value)) {
+            $out = new stdClass();
+            foreach (get_object_vars($value) as $key => $item) {
+                $out->{ucfirst((string)$key)} = bankBogPascalKeys($item);
+            }
+            return $out;
+        }
+        return $value;
+    }
+}
+
+/**
+ * ერთი ანგარიში+ვალუტის ამონაწერის ჩანაწერები (Business Online API v2; ბანკის მოთხოვნით
+ * 2026-12-22-დან ძველი api/statement-ის ნაცვლად).
+ * ბანკი ერთ პასუხში მაქსიმუმ 1000 ჩანაწერს აბრუნებს (TotalCount = სრული რაოდენობა პერიოდში,
+ * Count = ამ პასუხში); დანარჩენი გვერდებად მოდის: v2/statement/{iban}/{ccy}/{Id}/{page}.
+ * გვერდების რიგი პირველ პასუხს ზუსტად არ ემთხვევა, ამიტომ ყველა გვერდი რიგრიგობით იკითხება
+ * და დუბლიკატებს იმპორტი EntryId-ით ტოვებს.
+ * ლიმიტი: წუთში 1 მოთხოვნა ანგარიში+ვალუტაზე (HTTP 429 + Retry-After).
  *
  * @return array|null null = ამონაწერი ვერ მოვიდა; $error შეიძლება შეივსოს ნაწილობრივ მიღებისასაც
  */
@@ -574,22 +617,48 @@ if (!function_exists('bankBogFetchStatementRecords')) {
             return null;
         }
 
-        $base = 'https://api.businessonline.ge/api/statement/'
+        $base = 'https://api.businessonline.ge/api/v2/statement/'
             . rawurlencode($account['iban']) . '/' . rawurlencode($account['currency']) . '/';
         $payload = bankBogApiGet($base . rawurlencode($fromDate) . '/' . rawurlencode($toDate), $token, $apiErr);
         if ($payload === null) {
             $error = 'ამონაწერის მიღება ვერ მოხერხდა: ' . ($apiErr ?: 'unknown');
             return null;
         }
+        $payload = bankBogPascalKeys($payload);
+
+        // პასუხი, რომელშიც არც ჩანაწერების სიაა და არც რაოდენობა, ამონაწერი არ არის:
+        // ჩუმად "0 ჩანაწერის" ნაცვლად შეცდომად ჩანს
+        $isStatement = is_object($payload) && (
+            property_exists($payload, 'Records')
+            || property_exists($payload, 'TotalCount')
+            || property_exists($payload, 'Count')
+        );
+        if (!$isStatement) {
+            $error = 'ამონაწერის მიღება ვერ მოხერხდა: ბანკის პასუხი მოულოდნელი ფორმისაა: '
+                . mb_substr((string)json_encode($payload, JSON_UNESCAPED_UNICODE), 0, 200);
+            return null;
+        }
 
         $records = is_array($payload->Records ?? null) ? $payload->Records : [];
-        $total = (int)($payload->Count ?? 0);
+        $total = (int)($payload->TotalCount ?? ($payload->Count ?? 0));
         $statementId = bankBogEntryIdString($payload->Id ?? null);
 
         if ($statementId !== '' && $total > count($records)) {
             $pages = (int)ceil($total / 1000);
             for ($page = 1; $page <= $pages; $page++) {
-                $more = bankBogApiGet($base . rawurlencode($statementId) . '/' . $page, $token, $apiErr);
+                $pageUrl = $base . rawurlencode($statementId) . '/' . $page;
+                $more = bankBogApiGet($pageUrl, $token, $apiErr, $retryAfter);
+                if ($more === null && $retryAfter !== null && $retryAfter <= 120) {
+                    // წუთში ერთი მოთხოვნის ლიმიტი გვერდზეც მოქმედებს: ველოდებით ბანკის მითითებულ დროს და ერთხელ ვიმეორებთ
+                    sleep($retryAfter + 1);
+                    $apiErr = null;
+                    $more = bankBogApiGet($pageUrl, $token, $apiErr, $retryAfter);
+                }
+                // გვერდი მოდის ან ჩანაწერების სიად, ან ობიექტად Records ველით
+                $more = bankBogPascalKeys($more);
+                if (is_object($more)) {
+                    $more = $more->Records ?? null;
+                }
                 if (!is_array($more)) {
                     $error = "ამონაწერის გვერდი {$page} ვერ მოვიდა: " . ($apiErr ?: 'unknown');
                     break;
@@ -1481,14 +1550,36 @@ if (!function_exists('bankBogIsPlaceholderInn')) {
     }
 }
 
+/**
+ * გადამხდელის INN ამონაწერიდან, როგორც წერია (ნულების ჩათვლით): DocumentPayerInn, ცარიელზე - გამგზავნის INN.
+ * ბანკის v2 API (2026-12-22-დან) DocumentPayerInn-ში ანგარიშის მფლობელის, ანუ ჩვენი კომპანიის INN-ს
+ * აბრუნებს. ის გადამხდელი არ არის: ასეთ დროს გამგზავნის INN აიღება, თორემ ყველა გადამხდელს ერთი INN
+ * ექნებოდა - კლიენტი ვერ მოიძებნებოდა და წინა გატარებების დილები ყველა რიგს მოჰყვებოდა.
+ */
+if (!function_exists('bankBogStatementRawPayerInn')) {
+    function bankBogStatementRawPayerInn(array $list)
+    {
+        static $ownInns = null;
+        if ($ownInns === null) {
+            $ownInns = array_column(bankBogCompanies(), 'inn');
+        }
+        $inn = trim((string)($list['DocumentPayerInn'] ?? ''));
+        $senderInn = trim((string)($list['SenderDetails_Inn'] ?? ''));
+        if ($inn !== '') {
+            $beneficiaryInn = trim((string)($list['BeneficiaryDetails_Inn'] ?? ''));
+            if ($inn === $beneficiaryInn || in_array($inn, $ownInns, true)) {
+                $inn = '';
+            }
+        }
+        return $inn !== '' ? $inn : $senderInn;
+    }
+}
+
 /** გადამხდელის INN ამონაწერიდან; ცარიელი, თუ არ წერია ან ნულებია. */
 if (!function_exists('bankBogStatementPayerInn')) {
     function bankBogStatementPayerInn(array $list)
     {
-        $inn = trim((string)($list['DocumentPayerInn'] ?? ''));
-        if ($inn === '') {
-            $inn = trim((string)($list['SenderDetails_Inn'] ?? ''));
-        }
+        $inn = bankBogStatementRawPayerInn($list);
         return bankBogIsPlaceholderInn($inn) ? '' : $inn;
     }
 }
@@ -1599,7 +1690,7 @@ if (!function_exists('bankBogBuildMergeModels')) {
                 $skipped[] = [
                     'list_id' => $list['ID'],
                     'NAME' => $name,
-                    'INN' => trim((string)($list['DocumentPayerInn'] ?? ($list['SenderDetails_Inn'] ?? ''))),
+                    'INN' => bankBogStatementRawPayerInn($list),
                     'DATE' => $date,
                     'NOMINATION' => $list['DocumentNomination'] ?? '',
                     'BENEFICIARY' => $list['BeneficiaryDetails_Name'] ?? '',
@@ -1618,11 +1709,7 @@ if (!function_exists('bankBogBuildMergeModels')) {
                 continue;
             }
 
-            $senderInn = trim((string)($list['SenderDetails_Inn'] ?? ''));
-            $inn = trim((string)($list['DocumentPayerInn'] ?? ''));
-            if ($inn === '') {
-                $inn = $senderInn;
-            }
+            $inn = bankBogStatementRawPayerInn($list);
             $list['_RESOLVED_INN'] = $inn;
             $list['_PAYER_KEY'] = bankBogStatementPayerKey($list, $sharedAccounts);
             $pending[] = $list;
