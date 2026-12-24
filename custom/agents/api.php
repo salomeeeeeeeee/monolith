@@ -40,6 +40,10 @@ const AGENTS_MODULE_WRITE_IBLOCKS = [24];
 const AGENTS_MODULE_PROJECTS_OPTION = 'agents_module_projects';
 // დილის ველი რეპორტის კომენტარისთვის
 const AGENTS_MODULE_COMMENT_FIELD = 'UF_CRM_AGT_COMMENT';
+// რეესტრის (სია 24) ველი "აქტიური": 98 = დიახ, 99 = არა (იგივე მნიშვნელობებია index.php-ის BITRIX_CONFIG.activeEnum-ში)
+const AGENTS_MODULE_REGISTRY_IBLOCK = 24;
+const AGENTS_MODULE_ACTIVE_PROPERTY = 181;
+const AGENTS_MODULE_ACTIVE_ENUM     = ['yes' => 98, 'no' => 99];
 
 function agentsModuleRespond(array $payload, $httpCode = 200)
 {
@@ -164,6 +168,50 @@ if ($method === 'agents.comment.save') {
         agentsModuleError('NOT_SAVED', 'კომენტარი არ შეინახა', 500);
     }
     agentsModuleRespond(['result' => ['dealId' => (string)$dealId, 'comment' => $comment]]);
+}
+
+// რეესტრის მონიშნული ჩანაწერების ერთიანად გადაყვანა აქტიურზე / არააქტიურზე: {ids: [..], active: true|false}.
+// იცვლება მხოლოდ ველი "აქტიური", დანარჩენ ველებს არ ეხება. თუ რომელიმე ID რეესტრის ჩანაწერი არ არის,
+// არაფერი იცვლება. პასუხი: {active, updated: [id..], failed: [id..]} - ბაზიდან გადამოწმებული.
+if ($method === 'agents.active.set') {
+    $ids = array_values(array_unique(array_filter(array_map('intval', (array)($params['ids'] ?? [])))));
+    if (!$ids) {
+        agentsModuleError('EMPTY_LIST', 'ჩანაწერი მონიშნული არ არის', 400);
+    }
+    if (!is_bool($params['active'] ?? null)) {
+        agentsModuleError('INVALID_ACTIVE', 'მიუთითეთ active: true ან false', 400);
+    }
+    if (!Loader::includeModule('iblock')) {
+        agentsModuleError('IBLOCK_NOT_AVAILABLE', 'სიების მოდული მიუწვდომელია', 500);
+    }
+    $enumId = AGENTS_MODULE_ACTIVE_ENUM[$params['active'] ? 'yes' : 'no'];
+    $registryFilter = ['IBLOCK_ID' => AGENTS_MODULE_REGISTRY_IBLOCK, 'ID' => $ids, 'CHECK_PERMISSIONS' => 'N'];
+
+    $found = [];
+    $res = \CIBlockElement::GetList([], $registryFilter, false, false, ['ID']);
+    while ($row = $res->Fetch()) {
+        $found[] = (int)$row['ID'];
+    }
+    $missing = array_diff($ids, $found);
+    if ($missing) {
+        agentsModuleError('NOT_FOUND', 'რეესტრში ვერ მოიძებნა: ' . implode(', ', $missing), 404);
+    }
+
+    foreach ($found as $id) {
+        \CIBlockElement::SetPropertyValuesEx($id, AGENTS_MODULE_REGISTRY_IBLOCK, [AGENTS_MODULE_ACTIVE_PROPERTY => $enumId]);
+    }
+
+    $updated = [];
+    $failed = [];
+    $res = \CIBlockElement::GetList([], $registryFilter, false, false, ['ID', 'PROPERTY_' . AGENTS_MODULE_ACTIVE_PROPERTY]);
+    while ($row = $res->Fetch()) {
+        if ((int)$row['PROPERTY_' . AGENTS_MODULE_ACTIVE_PROPERTY . '_ENUM_ID'] === $enumId) {
+            $updated[] = (string)$row['ID'];
+        } else {
+            $failed[] = (string)$row['ID'];
+        }
+    }
+    agentsModuleRespond(['result' => ['active' => $params['active'], 'updated' => $updated, 'failed' => $failed]]);
 }
 
 if (!in_array($method, AGENTS_MODULE_METHODS, true)) {

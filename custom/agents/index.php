@@ -1119,9 +1119,35 @@ $agentLinksTab = agentLinksCanManage();
     }
     .registry-toolbar {
       display: flex;
-      justify-content: flex-end;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
       margin-bottom: 8px;
     }
+    /* მონიშნული ჩანაწერების ერთიანად გადაყვანა აქტიურზე / არააქტიურზე */
+    .registry-bulk {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .registry-agent-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+      font-size: 0.68rem;
+      color: var(--muted);
+    }
+    .registry-table .col-select { width: 3%; }
+    .registry-table thead th.col-select { vertical-align: middle; text-align: center; }
+    .registry-table tbody td.registry-select-cell { padding: 0; text-align: center; }
+    .registry-select-cell label { display: block; padding: 8px 0; cursor: pointer; }
+    .registry-select-cell input, .col-select input { cursor: pointer; }
     .registry-toolbar-actions {
       display: flex;
       gap: 6px;
@@ -1957,6 +1983,11 @@ $agentLinksTab = agentLinksCanManage();
     </div>
 
     <div class="registry-toolbar">
+      <div class="registry-bulk">
+        <span id="registry-selected-count">მონიშნულია: 0</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="registry-bulk-off" disabled>არააქტიურზე გადაყვანა</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="registry-bulk-on" disabled>აქტიურზე დაბრუნება</button>
+      </div>
       <div class="registry-toolbar-actions">
         <button type="button" class="btn btn-primary btn-sm" id="registry-export">ექსელში გატანა</button>
       </div>
@@ -1967,6 +1998,7 @@ $agentLinksTab = agentLinksCanManage();
         <thead>
           <tr>
             <th class="col-agency" title="სააგენტო">სააგენტო</th>
+            <th class="col-select" title="ყველა ნაჩვენები ჩანაწერის მონიშვნა"><input type="checkbox" id="registry-select-all" aria-label="ყველა ნაჩვენები ჩანაწერის მონიშვნა" /></th>
             <th class="col-project" title="პროექტი">პროექტი</th>
             <th class="col-commission num" title="საკომისიო">საკომ.</th>
             <th class="col-credit num" title="ჩასარიცხი თანხა (%)">ჩასარიცხი თანხა (%)</th>
@@ -2273,6 +2305,8 @@ $agentLinksTab = agentLinksCanManage();
     let selectedDealId = null;
     let recordDetailId = null;
     let activeStatusTarget = null;
+    // რეესტრში მონიშნული ჩანაწერების ID-ები (ერთიანად აქტიურზე / არააქტიურზე გადასაყვანად)
+    const registrySelected = new Set();
 
     const $ = (id) => document.getElementById(id);
 
@@ -3240,7 +3274,14 @@ $agentLinksTab = agentLinksCanManage();
       const allOpts = getProjectNames().map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
       const activeOpts = getActiveProjectNames().map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
       $('project').innerHTML = `<option value="">აირჩიეთ პროექტი…</option>${activeOpts}`;
-      $('filter-project').innerHTML = `<option value="">ყველა</option>${allOpts}`;
+      // რეესტრის ფილტრში არჩეული პროექტი სიის გადახატვისას რჩება (ადრე არჩევისთანავე "ყველა"-ზე ბრუნდებოდა
+      // და ფილტრი არ მუშაობდა: refresh() სიას ცხრილის დახატვამდე თავიდან ავსებს)
+      const filterProject = $('filter-project');
+      const currentFilterProject = filterProject.value;
+      filterProject.innerHTML = `<option value="">ყველა</option>${allOpts}`;
+      if (currentFilterProject && getProjectNames().includes(currentFilterProject)) {
+        filterProject.value = currentFilterProject;
+      }
       populateReportProjectFilter();
     }
 
@@ -4716,6 +4757,8 @@ ${dataRows}
           genBtn.addEventListener('click', () => generateContract(c.id));
         }
       }
+      syncRegistryAgentToggle(c);
+      updateRegistrySelectionUi();
       return true;
     }
 
@@ -5052,25 +5095,13 @@ ${dataRows}
       return { checked: false, indeterminate: true, label: 'შერეული', labelClass: '' };
     }
 
-    function renderRegistryActiveCell(c, opts, groupItems) {
-      const { isFirstInGroup, groupSize } = opts;
-      if (groupSize > 1) {
-        if (!isFirstInGroup) return '';
-        const state = getAgentActiveState(groupItems);
-        const agentKey = getAgentKey(c);
-        return `
-          <td class="cell-center registry-active-cell" rowspan="${groupSize}">
-            <label class="toggle-switch" title="აქტიური / არააქტიური (ყველა პროექტი)">
-              <input type="checkbox" data-toggle-agent="${esc(agentKey)}" ${state.checked ? 'checked' : ''} />
-              <span class="toggle-slider"></span>
-            </label>
-            <span class="active-label ${state.labelClass}">${state.label}</span>
-          </td>`;
-      }
+    // "აქტ." სვეტი: თითო პროექტის ჩანაწერს თავისი გადამრთველი აქვს (ადრე რამდენიმე პროექტის მქონე სააგენტოს
+    // მხოლოდ ერთი ჰქონდა ყველა პროექტზე, ამიტომ ერთი პროექტის გათიშვა მხოლოდ წაშლით გამოდიოდა)
+    function renderRegistryActiveCell(c) {
       const isActive = c.active !== false;
       return `
-          <td class="cell-center">
-            <label class="toggle-switch" title="აქტიური / არააქტიური">
+          <td class="cell-center registry-active-cell">
+            <label class="toggle-switch" title="აქტიური / არააქტიური (ეს პროექტი)">
               <input type="checkbox" data-toggle-active="${c.id}" ${isActive ? 'checked' : ''} />
               <span class="toggle-slider"></span>
             </label>
@@ -5078,9 +5109,36 @@ ${dataRows}
           </td>`;
     }
 
+    // სააგენტოს ყველა პროექტის გადამრთველი - სააგენტოს უჯრაში. მდგომარეობა სააგენტოს ყველა ჩანაწერიდან ითვლება
+    // (არა მხოლოდ ფილტრით ნაჩვენებიდან). კლასი active-label აქ არ გამოიყენება: updateRegistryRow მას სტრიქონში ეძებს.
+    function renderRegistryAgentToggle(c) {
+      const state = getAgentActiveState(getAgentContractsFor(c));
+      return `
+            <div class="registry-agent-toggle" title="აქტიური / არააქტიური (სააგენტოს ყველა პროექტი ერთად)">
+              <label class="toggle-switch">
+                <input type="checkbox" data-toggle-agent="${esc(getAgentKey(c))}" ${state.checked ? 'checked' : ''} />
+                <span class="toggle-slider"></span>
+              </label>
+              <span>ყველა პროექტი: <span data-agent-state>${state.label}</span></span>
+            </div>`;
+    }
+
+    // ერთი ჩანაწერის შეცვლის შემდეგ სააგენტოს "ყველა პროექტი" გადამრთველი ცხრილის გადახატვის გარეშე ახლდება
+    function syncRegistryAgentToggle(c) {
+      const key = getAgentKey(c);
+      const state = getAgentActiveState(getAgentContractsFor(c));
+      document.querySelectorAll('#agents-table [data-toggle-agent]').forEach(inp => {
+        if (inp.dataset.toggleAgent !== key) return;
+        inp.checked = state.checked;
+        inp.indeterminate = state.indeterminate;
+        const label = inp.closest('.registry-agent-toggle')?.querySelector('[data-agent-state]');
+        if (label) label.textContent = state.label;
+      });
+    }
+
     function renderRegistryAgencyCell(c, groupSize) {
       const meta = groupSize > 1
-        ? `<div class="registry-agency-meta">${groupSize} პროექტი</div>`
+        ? `<div class="registry-agency-meta">${groupSize} პროექტი</div>${renderRegistryAgentToggle(c)}`
         : '';
       const rowspan = groupSize > 1 ? ` rowspan="${groupSize}"` : '';
       return `
@@ -5108,6 +5166,7 @@ ${dataRows}
       return `
         <tr class="${rowClass}" data-id="${c.id}">
           ${isFirstInGroup ? renderRegistryAgencyCell(c, groupSize) : ''}
+          <td class="registry-select-cell"><label title="მონიშვნა"><input type="checkbox" data-select-row="${esc(c.id)}" ${registrySelected.has(c.id) ? 'checked' : ''} /></label></td>
           <td class="registry-project-cell">${esc(c.project) || '—'}</td>
           <td class="num">${formatCommissionLabel(c)}</td>
           <td class="num">${formatCreditPct(c.creditPct)}</td>
@@ -5124,12 +5183,104 @@ ${dataRows}
         </tr>`;
     }
 
+    // ── რეესტრი: რამდენიმე ჩანაწერის მონიშვნა და ერთიანად გადაყვანა აქტიურზე / არააქტიურზე ──
+    // მონიშვნა მხოლოდ ნაჩვენებ სტრიქონებზე ვრცელდება: ფილტრით დამალული ჩანაწერი მონიშნული აღარ რჩება.
+    function updateRegistrySelectionUi(filtered = getFiltered()) {
+      const visible = new Set(filtered.map(c => c.id));
+      [...registrySelected].forEach(id => {
+        if (!visible.has(id)) registrySelected.delete(id);
+      });
+      const selected = filtered.filter(c => registrySelected.has(c.id));
+      $('registry-selected-count').textContent = `მონიშნულია: ${selected.length}`;
+      $('registry-bulk-off').disabled = !selected.some(c => c.active !== false);
+      $('registry-bulk-on').disabled = !selected.some(c => c.active === false);
+      const all = $('registry-select-all');
+      all.checked = filtered.length > 0 && selected.length === filtered.length;
+      all.indeterminate = selected.length > 0 && selected.length < filtered.length;
+    }
+
+    function setRegistrySelectAll(checked) {
+      registrySelected.clear();
+      if (checked) getFiltered().forEach(c => registrySelected.add(c.id));
+      document.querySelectorAll('#agents-table [data-select-row]').forEach(inp => {
+        inp.checked = registrySelected.has(inp.dataset.selectRow);
+      });
+      updateRegistrySelectionUi();
+    }
+
+    // მონიშნულებიდან იცვლება მხოლოდ ის ჩანაწერები, რომელთა მდგომარეობა სხვაა (არააქტიურზე - აქტიურები და პირიქით)
+    function openActiveStatusModalForBulk(newActive) {
+      const items = getFiltered().filter(c => registrySelected.has(c.id) && (c.active !== false) !== newActive);
+      if (!items.length) return;
+      activeStatusTarget = { kind: 'bulk', ids: items.map(c => c.id), active: newActive };
+      let sub = `მონიშნული ${items.length} ჩანაწერი`;
+      if (!newActive) {
+        // პირადი ლინკი (ჩანართი ⑤) მუშაობს, სანამ სააგენტოს ერთი აქტიური ჩანაწერი მაინც აქვს; სააგენტო იქ დასახელებით ითვლება
+        const changing = new Set(items.map(c => c.id));
+        const names = new Set(items.map(c => normalizeAgencyName(c.agency)));
+        const left = [...names].filter(name => !contracts.some(c =>
+          normalizeAgencyName(c.agency) === name && c.active !== false && !changing.has(c.id)));
+        if (left.length) {
+          sub += `. ყურადღება: ${left.length} სააგენტოს აქტიური ჩანაწერი აღარ დარჩება და მისი პირადი ლინკი აღარ იმუშავებს`;
+        }
+      }
+      $('active-status-title').textContent = newActive ? 'აქტიურზე დაბრუნება' : 'არააქტიურზე გადატანა';
+      $('active-status-sub').textContent = sub;
+      $('active-status-comment').value = '';
+      $('err-active-status-comment').classList.remove('show');
+      $('active-status-modal').classList.add('open');
+      $('active-status-comment').focus();
+    }
+
+    // ჯერ სერვერი (api.php: agents.active.set, ერთი მოთხოვნა), მერე ადგილობრივი სია: შეცდომაზე არაფერი იცვლება
+    async function confirmBulkActiveChange(target, comment) {
+      const items = target.ids.map(id => contracts.find(x => x.id === id)).filter(Boolean);
+      const remoteIds = bitrixReady ? items.filter(c => c.bitrixId).map(c => c.bitrixId) : [];
+      const confirmBtn = $('active-status-confirm');
+      let failed = new Set();
+      confirmBtn.disabled = true;
+      try {
+        if (remoteIds.length) {
+          const result = await bitrixCall('agents.active.set', { ids: remoteIds, active: target.active });
+          failed = new Set((result && Array.isArray(result.failed) ? result.failed : []).map(String));
+        }
+      } catch (error) {
+        toast(`ვერ შეინახა: ${error.message}`, 'error');
+        return;
+      } finally {
+        confirmBtn.disabled = false;
+      }
+
+      const changedAt = new Date().toISOString();
+      let done = 0;
+      items.forEach(c => {
+        if (c.bitrixId && failed.has(String(c.bitrixId))) return;
+        c.active = target.active;
+        if (!Array.isArray(c.activeHistory)) c.activeHistory = [];
+        c.activeHistory.push({ active: target.active, comment, changedAt });
+        registrySelected.delete(c.id);
+        done += 1;
+      });
+      saveData();
+      closeActiveStatusModal();
+      const scroll = captureScrollState();
+      updateStats();
+      renderAgentsTable();
+      restoreScrollState(scroll);
+      if (failed.size) {
+        toast(`${done} ჩანაწერი შეიცვალა, ${failed.size} ვერ შეიცვალა`, 'error');
+      } else {
+        toast(target.active ? `${done} ჩანაწერი აქტიურია` : `${done} ჩანაწერი არააქტიურია`);
+      }
+    }
+
     function renderAgentsTable() {
       const filtered = getFiltered();
       const tbody = $('agents-table');
+      updateRegistrySelectionUi(filtered);
 
       if (!filtered.length) {
-        tbody.innerHTML = `<tr class="empty-row"><td colspan="8">${contracts.length ? 'ფილტრმა ჩანაწერი ვერ მოიძებნა' : 'ჯერ არ არის დარეგისტრირებული აგენტი'}</td></tr>`;
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="9">${contracts.length ? 'ფილტრმა ჩანაწერი ვერ მოიძებნა' : 'ჯერ არ არის დარეგისტრირებული აგენტი'}</td></tr>`;
         return;
       }
 
@@ -5158,6 +5309,13 @@ ${dataRows}
       tbody.querySelectorAll('[data-generate]').forEach(btn => {
         btn.addEventListener('click', () => generateContract(btn.dataset.generate));
       });
+      tbody.querySelectorAll('[data-select-row]').forEach(inp => {
+        inp.addEventListener('change', () => {
+          if (inp.checked) registrySelected.add(inp.dataset.selectRow);
+          else registrySelected.delete(inp.dataset.selectRow);
+          updateRegistrySelectionUi();
+        });
+      });
       tbody.querySelectorAll('[data-toggle-active]').forEach(inp => {
         inp.addEventListener('change', () => {
           const id = inp.dataset.toggleActive;
@@ -5172,14 +5330,16 @@ ${dataRows}
       });
       tbody.querySelectorAll('[data-toggle-agent]').forEach(inp => {
         const agentKey = inp.dataset.toggleAgent;
-        const items = contracts.filter(c => getAgentKey(c) === agentKey);
-        const state = getAgentActiveState(items);
-        inp.indeterminate = state.indeterminate;
+        // მდგომარეობა დაჭერის მომენტში ითვლება: თითო პროექტის გადამრთველი მას ცხრილის გადახატვის გარეშე ცვლის
+        const agentItems = () => contracts.filter(c => getAgentKey(c) === agentKey);
+        inp.indeterminate = getAgentActiveState(agentItems()).indeterminate;
         inp.addEventListener('change', () => {
+          const items = agentItems();
+          const state = getAgentActiveState(items);
           const newActive = inp.checked;
           inp.checked = state.checked;
           inp.indeterminate = state.indeterminate;
-          if (state.indeterminate || newActive !== state.checked) {
+          if (items.length && (state.indeterminate || newActive !== state.checked)) {
             openActiveStatusModalForAgent(items[0], newActive);
           }
         });
@@ -5416,6 +5576,11 @@ ${dataRows}
       const comment = $('active-status-comment').value.trim();
       if (!comment) {
         $('err-active-status-comment').classList.add('show');
+        return;
+      }
+
+      if (activeStatusTarget.kind === 'bulk') {
+        confirmBulkActiveChange(activeStatusTarget, comment);
         return;
       }
 
@@ -5862,6 +6027,9 @@ ${dataRows}
     $('filter-clear').addEventListener('click', clearFilters);
     initProjectFilters();
     $('registry-export').addEventListener('click', exportExcel);
+    $('registry-select-all').addEventListener('change', e => setRegistrySelectAll(e.target.checked));
+    $('registry-bulk-off').addEventListener('click', () => openActiveStatusModalForBulk(false));
+    $('registry-bulk-on').addEventListener('click', () => openActiveStatusModalForBulk(true));
     $('report-search').addEventListener('click', () => renderReportTable());
     $('report-reload').addEventListener('click', () => reloadReportDeals());
     $('report-export').addEventListener('click', exportReportExcel);

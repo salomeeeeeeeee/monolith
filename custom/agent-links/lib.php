@@ -21,6 +21,7 @@ const AGENT_LINKS_REGISTRY_IBLOCK = 24;   // სააგენტოები
 const AGENT_LINKS_PROP_ACTIVE     = 181;  // "აქტიური"
 const AGENT_LINKS_ACTIVE_YES      = 98;   // "დიახ"
 const AGENT_LINKS_PROP_ID_CODE    = 172;  // საიდენტიფიკაციო კოდი
+const AGENT_LINKS_PROP_PROJECT    = 186;  // პროექტი (ტექსტი)
 
 const AGENT_LINKS_PAGE_URL        = '/custom/agent-landing/';
 const AGENT_LINKS_COOKIE          = 'MAL_S';
@@ -204,9 +205,16 @@ function agentLinksKey($name)
     return mb_substr(mb_strtolower(agentLinksCleanName($name)), 0, 255);
 }
 
+/** პროექტის სახელი შედარებისთვის (როგორც აგენტების მოდულში): რეესტრში "Green City" წერია, დილის ველში "Green city". */
+function agentLinksProjectKey($name)
+{
+    return mb_strtolower(agentLinksCleanName($name));
+}
+
 /**
- * რეესტრის სააგენტოები: გასაღები => ['KEY', 'NAME', 'ID_CODE', 'ROWS', 'ACTIVE_ROWS'].
+ * რეესტრის სააგენტოები: გასაღები => ['KEY', 'NAME', 'ID_CODE', 'ROWS', 'ACTIVE_ROWS', 'ACTIVE_PROJECTS'].
  * რეესტრში ერთ სააგენტოს თითო პროექტზე თითო ჩანაწერი აქვს; აქტიურია, თუ ერთი მაინც აქტიურია.
+ * ACTIVE_PROJECTS: აქტიური ჩანაწერების პროექტები (agentLinksProjectKey => true).
  */
 function agentLinksRegistry()
 {
@@ -221,12 +229,13 @@ function agentLinksRegistry()
 
     $activeField = 'PROPERTY_' . AGENT_LINKS_PROP_ACTIVE;
     $codeField   = 'PROPERTY_' . AGENT_LINKS_PROP_ID_CODE;
+    $projectField = 'PROPERTY_' . AGENT_LINKS_PROP_PROJECT;
     $res = CIBlockElement::GetList(
         ['NAME' => 'ASC', 'ID' => 'ASC'],
         ['IBLOCK_ID' => AGENT_LINKS_REGISTRY_IBLOCK, 'CHECK_PERMISSIONS' => 'N'],
         false,
         false,
-        ['ID', 'NAME', $activeField, $codeField]
+        ['ID', 'NAME', $activeField, $codeField, $projectField]
     );
     while ($row = $res->Fetch()) {
         $name = agentLinksCleanName($row['NAME']);
@@ -235,11 +244,15 @@ function agentLinksRegistry()
             continue;
         }
         if (!isset($cache[$key])) {
-            $cache[$key] = ['KEY' => $key, 'NAME' => $name, 'ID_CODE' => '', 'ROWS' => 0, 'ACTIVE_ROWS' => 0];
+            $cache[$key] = ['KEY' => $key, 'NAME' => $name, 'ID_CODE' => '', 'ROWS' => 0, 'ACTIVE_ROWS' => 0, 'ACTIVE_PROJECTS' => []];
         }
         $cache[$key]['ROWS']++;
         if ((int)($row[$activeField . '_ENUM_ID'] ?? 0) === AGENT_LINKS_ACTIVE_YES) {
             $cache[$key]['ACTIVE_ROWS']++;
+            $projectKey = agentLinksProjectKey($row[$projectField . '_VALUE'] ?? '');
+            if ($projectKey !== '') {
+                $cache[$key]['ACTIVE_PROJECTS'][$projectKey] = true;
+            }
         }
         $code = trim((string)($row[$codeField . '_VALUE'] ?? ''));
         if ($cache[$key]['ID_CODE'] === '' && $code !== '') {
@@ -247,6 +260,26 @@ function agentLinksRegistry()
         }
     }
     return $cache;
+}
+
+/**
+ * პროექტები, რომლებზეც სააგენტოს რეესტრში აქტიური ჩანაწერი აქვს: დილის პროექტის ველის ID => დასახელება.
+ * პირადი ფორმის რეფერალის პროექტების ჩამონათვალი და მისი შემოწმება (addAgentLead.php) ამას იყენებს.
+ * სახელები ზუსტად უნდა ემთხვეოდეს (ასოების ზომისა და ზედმეტი ჰარების გარდა).
+ */
+function agentLinksActiveProjects($agencyName)
+{
+    $agency = agentLinksRegistry()[agentLinksKey($agencyName)] ?? null;
+    if (!$agency) {
+        return [];
+    }
+    $projects = [];
+    foreach (agentLinksDealEnum(AGENT_LINKS_F_PROJECT) as $id => $name) {
+        if (isset($agency['ACTIVE_PROJECTS'][agentLinksProjectKey($name)])) {
+            $projects[$id] = $name;
+        }
+    }
+    return $projects;
 }
 
 /* ------------------------------------------------------------------ */
