@@ -20,6 +20,16 @@ const PA_UF_NUMBER       = 'UF_CRM_1779277613798';   // დილი: ქონ�
 const PA_UF_TYPE         = 'UF_CRM_1779277898205';   // დილი: ტიპი (ბინა / საოფისე / ავტოსადგომი)
 const PA_NO_PROJECT      = 'პროექტის გარეშე';
 
+// პროექტის კოდი დოკუმენტის სახელისთვის. იძებნება დილის პროექტის დასახელებაში (რეგისტრი და ჰარები არ აქვს მნიშვნელობა),
+// ე.ი. 'ETHNO' ემთხვევა „ETHNO"-საც და „Ethno City"-საც. თუ არცერთი არ დაემთხვა - სახელში პროექტის სრული დასახელება რჩება
+const PA_PROJECT_CODES = array(
+    'GREEN CITY COMFORT' => 'MGCC',
+    'GREEN CITY PLUS'    => 'MGCP',
+    'ETHNO'              => 'EC',
+    'DIGHOMI'            => 'DC',
+    'DEPO'               => 'ND',    // Monolith New Depo
+);
+
 // ============================================================
 // HELPERS
 // ============================================================
@@ -97,13 +107,16 @@ function paGetAgreements($isAdmin) {
         $fileRow = $fileRows[$fileId] ?? null;
         $ext = $fileRow ? strtolower(pathinfo($fileRow['ORIGINAL_NAME'] ?: $fileRow['FILE_NAME'], PATHINFO_EXTENSION)) : '';
         $project = paText($deal[PA_UF_PROJECT] ?? '');
+        $docName = paDocName($f['date'], paProjectCode($project), $client, $f['deal_id']);
         if ($project === '') $project = PA_NO_PROJECT;
 
         $items[] = array(
             'id'          => $fileId,
             'file'        => $fileRow,
             'ext'         => preg_match('/^[a-z0-9]{1,8}$/', $ext) ? $ext : '',
+            'name'        => $docName,
             'client'      => $client,
+            'deal_id'     => $f['deal_id'],
             'number'      => paText($deal[PA_UF_NUMBER] ?? ''),
             'type'        => paText($deal[PA_UF_TYPE] ?? ''),
             'date'        => $f['date'],
@@ -133,11 +146,24 @@ function paCleanName($name) {
     return trim(preg_replace('/[\\\\\/:*?"<>|\x00-\x1F\s]+/u', ' ', $name), ' .');
 }
 
-/** „N12 - გიორგი ბერიძე.pdf" */
+function paProjectCode($project) {
+    $norm = function ($text) { return preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtoupper($text, 'UTF-8')); };
+    foreach (PA_PROJECT_CODES as $needle => $code) {
+        if (strpos($norm($project), $norm($needle)) !== false) return $code;
+    }
+    return $project;
+}
+
+/** დოკუმენტის სახელი: თარიღი_პროექტი_კლიენტი_დილის ნომერი, მაგ. „20.12.2026_EC_გიორგი ბერიძე_1234". ცარიელი ნაწილი გამოტოვდება */
+function paDocName($date, $project, $client, $dealId) {
+    $client = paCleanName($client);
+    if (mb_strlen($client, 'UTF-8') > 60) $client = rtrim(mb_substr($client, 0, 60, 'UTF-8'));
+    $parts = array(paCleanName($date), paCleanName($project), $client, $dealId > 0 ? (string)$dealId : '');
+    return implode('_', array_filter($parts, 'strlen'));
+}
+
 function paDownloadName($item, $suffix = '') {
-    $name = paCleanName(($item['number'] !== '' ? 'N' . $item['number'] . ' - ' : '') . $item['client']);
-    if (mb_strlen($name, 'UTF-8') > 70) $name = rtrim(mb_substr($name, 0, 70, 'UTF-8'));
-    return ($name !== '' ? $name : 'ხელშეკრულება') . $suffix . ($item['ext'] !== '' ? '.' . $item['ext'] : '');
+    return ($item['name'] !== '' ? $item['name'] : 'ხელშეკრულება') . $suffix . ($item['ext'] !== '' ? '.' . $item['ext'] : '');
 }
 
 /** ფაილის გაგზავნა ბრაუზერში და დასრულება */
@@ -187,7 +213,7 @@ function paSendProjectZip($items, $label) {
             $zip->setCompressionName($name, ZipArchive::CM_STORE); // PDF / ფოტო უკვე შეკუმშულია - ასე ბევრად სწრაფია
             $added++;
         } else {
-            $missing[] = $name . ' (' . $item['date'] . ')';
+            $missing[] = $name;
         }
     }
     if ($missing && $added) {
@@ -253,8 +279,9 @@ $jsProjects = array();
 foreach ($projects as $k => $p) {
     $files = array();
     foreach ($p['files'] as $f) {
-        $meta = array_filter(array($f['type'], $f['number'] !== '' ? 'N' . $f['number'] : '', $f['date'], strtoupper($f['ext'])), 'strlen');
-        $files[] = array('id' => $f['id'], 'name' => $f['client'], 'type' => $f['type'], 'number' => $f['number'] !== '' ? 'N' . $f['number'] : '', 'meta' => implode(' · ', $meta));
+        $meta = array_filter(array($f['type'], $f['number'] !== '' ? 'N' . $f['number'] : '', strtoupper($f['ext'])), 'strlen');
+        $files[] = array('id' => $f['id'], 'name' => $f['name'], 'type' => $f['type'],
+            'search' => $f['client'] . ' ' . ($f['number'] !== '' ? 'N' . $f['number'] : '') . ' ' . ($f['deal_id'] ?: ''), 'meta' => implode(' · ', $meta));
     }
     $jsProjects[] = array('key' => (string)$k, 'label' => $p['label'], 'files' => $files);
 }
@@ -344,7 +371,7 @@ $APPLICATION->SetTitle('ხელშეკრულებები პროე�
                 </div>
                 <div class="pa-field">
                     <label class="pa-label" for="paSearch">ძებნა</label>
-                    <input type="search" id="paSearch" class="pa-search" placeholder="კლიენტის სახელი ან ქონების ნომერი" autocomplete="off">
+                    <input type="search" id="paSearch" class="pa-search" placeholder="კლიენტის სახელი, ქონების ან დილის ნომერი" autocomplete="off">
                 </div>
                 <div class="pa-result" id="paResult" hidden>
                     <ul class="pa-list" id="paList"></ul>
@@ -418,7 +445,7 @@ $APPLICATION->SetTitle('ხელშეკრულებები პროე�
         (p ? [p] : projects).forEach(function (proj) {
             proj.files.forEach(function (f) {
                 if (type && f.type !== type) return;
-                var haystack = norm(f.name + ' ' + f.number);
+                var haystack = norm(f.search);
                 if (!words.every(function (w) { return haystack.indexOf(w) !== -1; })) return;
 
                 var li   = el('li', 'pa-item');
