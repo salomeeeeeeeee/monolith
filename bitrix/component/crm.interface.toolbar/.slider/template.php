@@ -425,7 +425,7 @@ if ((int)$dealId2 > 0 && ($url2[4] ?? '') === 'deal' && ($url2[5] ?? '') === 'de
             );
         }
 
-        // კატეგორია 2 + მომხმარებელი 3: კლიენტის ცვლილება / ხელშეკრულების გაუქმება (ყველა ეტაპზე)
+        // კატეგორია 2 + მომხმარებელი 3: კლიენტის ცვლილება / ხელშეკრულების გაუქმება / ქონების გადაცვლა (ყველა ეტაპზე)
         if (showClientContractBtns2) {
             div.dataset.rendered = "1";
             var ml = div.children.length ? 'margin-left:8px;' : '';
@@ -434,6 +434,9 @@ if ((int)$dealId2 > 0 && ($url2[4] ?? '') === 'deal' && ($url2[5] ?? '') === 'de
             );
             div.insertAdjacentHTML("beforeend",
                 '<div onclick="openCancelContractPopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;margin-left:8px;background:linear-gradient(135deg,#c92a2a,#f03e3e);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(201,42,42,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(201,42,42,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(201,42,42,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 1.5h7l3 3v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 7.5l4 4M9.5 7.5l-4 4" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></svg>ხელშეკრულების გაუქმება</div>'
+            );
+            div.insertAdjacentHTML("beforeend",
+                '<div onclick="openPropertyExchangePopup();" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;margin-left:8px;background:linear-gradient(135deg,#0f766e,#0284c7);color:#fff;font-size:12px;font-weight:600;border-radius:20px;cursor:pointer;box-shadow:0 2px 8px rgba(15,118,110,.35);letter-spacing:.3px;transition:all .2s;font-family:\'Noto Sans Georgian\',sans-serif;" onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 6px 18px rgba(15,118,110,.45)\';" onmouseout="this.style.transform=\'\';this.style.boxShadow=\'0 2px 8px rgba(15,118,110,.35)\';"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 5.5h10L10 3M13.5 10.5h-10L6 13" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>ქონების გადაცვლა</div>'
             );
         }
 
@@ -834,6 +837,31 @@ if ((int)$dealId2 > 0 && ($url2[4] ?? '') === 'deal' && ($url2[5] ?? '') === 'de
                     onCloseComplete: function () {
                         var sent = null;
                         try { sent = localStorage.getItem('contractCancel:done'); localStorage.removeItem('contractCancel:done'); } catch (e) {}
+                        if (sent) {
+                            window.location.reload();
+                        }
+                    }
+                }
+            });
+        } else {
+            window.open(url, '_blank');
+        }
+    };
+
+    // ქონების გადაცვლა — /custom/exchange/ (PropertyExchange, local/php_interface/property_exchange.php)
+    window.openPropertyExchangePopup = function() {
+        var url = '/custom/exchange/index.php?dealid=' + dealId2;
+        try { localStorage.removeItem('propertyExchange:done'); } catch (e) {}
+        if (typeof BX !== 'undefined' && BX.SidePanel) {
+            BX.SidePanel.Instance.open(url, {
+                width: 1080,
+                cacheable: false,
+                allowChangeHistory: false,
+                events: {
+                    // მოთხოვნა გაიგზავნა -> დილის ბარათი განახლდეს
+                    onCloseComplete: function () {
+                        var sent = null;
+                        try { sent = localStorage.getItem('propertyExchange:done'); localStorage.removeItem('propertyExchange:done'); } catch (e) {}
                         if (sent) {
                             window.location.reload();
                         }
