@@ -28,7 +28,7 @@ $agentLinksTab = agentLinksCanManage();
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>აგენტების მოდული — მონოლითი</title>
+  <title>აგენტების მოდული - მონოლითი</title>
   <style>
     :root {
       --bg: #e7eef3;
@@ -149,7 +149,7 @@ $agentLinksTab = agentLinksCanManage();
     }
     .nav-card[data-tab="stats"] b { color: #003557; }
 
-    /* ── სტატისტიკა / რეპორტი — მონოლითის ფერები ── */
+    /* ── სტატისტიკა / რეპორტი - მონოლითის ფერები ── */
     .tab-panel-stats {
       --bg: #e7eef3;
       --surface: #fffdfe;
@@ -1235,12 +1235,13 @@ $agentLinksTab = agentLinksCanManage();
       border-right: none;
     }
     .registry-table .col-agency { width: 14%; }
-    .registry-table .col-project { width: 14%; }
+    .registry-table .col-project { width: 13%; }
     .registry-table .col-commission { width: 7%; }
-    .registry-table .col-credit { width: 9%; }
+    .registry-table .col-credit { width: 8%; }
     .registry-table .col-gen { width: 9%; }
     .registry-table .col-active { width: 8%; }
-    .registry-table .col-signed { width: 14%; }
+    .registry-table .col-form { width: 8%; }
+    .registry-table .col-signed { width: 13%; }
     .registry-table .col-actions { width: 14%; }
 
     .registry-group-row.registry-group-alt td {
@@ -1291,11 +1292,13 @@ $agentLinksTab = agentLinksCanManage();
       padding-bottom: 5px;
       border-top: 1px dashed color-mix(in srgb, var(--border) 75%, transparent);
     }
-    .registry-active-cell {
+    .registry-active-cell,
+    .registry-form-cell {
       vertical-align: middle;
       text-align: center;
     }
-    .registry-active-cell .active-label {
+    .registry-active-cell .active-label,
+    .registry-form-cell .active-label {
       display: inline-block;
       margin-left: 6px;
     }
@@ -1584,7 +1587,7 @@ $agentLinksTab = agentLinksCanManage();
           <img src="logo.jpg" alt="მონოლითი" class="brand-logo" />
         </a>
         <div>
-          <h1>აგენტების მოდული — მონოლითი</h1>
+          <h1>აგენტების მოდული - მონოლითი</h1>
         </div>
       </div>
       <div class="top-bar-actions">
@@ -1673,16 +1676,16 @@ $agentLinksTab = agentLinksCanManage();
                 <th class="report-totals-empty col-r-project"></th>
                 <th class="report-totals-empty"></th>
                 <th class="report-totals-empty"></th>
-                <th class="num col-r-val" data-total="propertyValue">—</th>
-                <th class="num col-r-val" data-total="propertyValueNoVat">—</th>
-                <th class="num col-r-paid" data-total="paidUsd">—</th>
+                <th class="num col-r-val" data-total="propertyValue">-</th>
+                <th class="num col-r-val" data-total="propertyValueNoVat">-</th>
+                <th class="num col-r-paid" data-total="paidUsd">-</th>
                 <th class="report-totals-empty"></th>
                 <th class="report-totals-empty"></th>
                 <th class="report-totals-empty"></th>
                 <th class="report-totals-empty"></th>
-                <th class="num col-r-pay" data-total="payable">—</th>
-                <th class="num col-r-paidc" data-total="paidCommission">—</th>
-                <th class="num col-r-diff" data-total="difference">—</th>
+                <th class="num col-r-pay" data-total="payable">-</th>
+                <th class="num col-r-paidc" data-total="paidCommission">-</th>
+                <th class="num col-r-diff" data-total="difference">-</th>
                 <th class="report-totals-empty report-settle-cell"></th>
                 <th class="report-totals-empty col-r-comment"></th>
               </tr>
@@ -1705,7 +1708,7 @@ $agentLinksTab = agentLinksCanManage();
                 <th class="col-r-pay num sortable" data-sort="payable" data-sort-type="number" title="გადასახდელი $">გადასახ. $</th>
                 <th class="col-r-paidc num sortable" data-sort="paidCommission" data-sort-type="number" title="აგენტზე გადახდილი საკომისიო $">გადახ. საკ. $</th>
                 <th class="col-r-diff num sortable" data-sort="difference" data-sort-type="number" title="სხვაობა $">სხვაობა $</th>
-                <th class="report-settle-cell" title="გადახდილად / დახურული — აღარ გამოჩნდება დავალიანებაში">გადახდილი</th>
+                <th class="report-settle-cell" title="გადახდილად / დახურული - აღარ გამოჩნდება დავალიანებაში">გადახდილი</th>
                 <th class="col-r-comment sortable" data-sort="commissionComment" data-sort-type="string" title="კომენტარი აგენტის საკომისიოს გადახდაზე">კომენტარი</th>
               </tr>
             </thead>
@@ -1754,7 +1757,7 @@ $agentLinksTab = agentLinksCanManage();
               <div class="field">
                 <label for="idCode">ს/კ</label>
                 <input id="idCode" type="text" placeholder="9 ან 11 ციფრი" inputmode="numeric" maxlength="11" />
-                <div class="autofill-hint" id="autofill-hint">არსებული აგენტი — მონაცემები ავტომატურად შეივსო</div>
+                <div class="autofill-hint" id="autofill-hint">არსებული აგენტი - მონაცემები ავტომატურად შეივსო</div>
                 <div class="field-error" id="err-idCode">შეიყვანეთ სწორი ს/კ (9 ან 11 ციფრი)</div>
               </div>
 
@@ -1811,7 +1814,7 @@ $agentLinksTab = agentLinksCanManage();
                 <div class="field" id="commission-pct-field">
                   <label for="commission">საკომისიო (%) *</label>
                   <input id="commission" type="number" step="0.1" min="0.1" max="100" placeholder="მაგ: 3.5" />
-                  <div class="field-error" id="err-commission">შეიყვანეთ 0.1–100 შორის</div>
+                  <div class="field-error" id="err-commission">შეიყვანეთ 0.1-100 შორის</div>
                 </div>
                 <div class="field" id="commission-amount-field" hidden>
                   <label for="commissionAmount">საკომისიო ($) *</label>
@@ -1821,7 +1824,7 @@ $agentLinksTab = agentLinksCanManage();
                 <div class="field">
                   <label for="creditPct">ჩასარიცხი თანხა (%) *</label>
                   <input id="creditPct" type="number" step="0.1" min="0.1" max="100" placeholder="მაგ: 10" />
-                  <div class="field-error" id="err-creditPct">შეიყვანეთ 0.1–100 შორის</div>
+                  <div class="field-error" id="err-creditPct">შეიყვანეთ 0.1-100 შორის</div>
                 </div>
                 <div class="field">
                   <label for="signedDate">გაფორმების თარიღი</label>
@@ -1987,6 +1990,8 @@ $agentLinksTab = agentLinksCanManage();
         <span id="registry-selected-count">მონიშნულია: 0</span>
         <button type="button" class="btn btn-ghost btn-sm" id="registry-bulk-off" disabled>არააქტიურზე გადაყვანა</button>
         <button type="button" class="btn btn-ghost btn-sm" id="registry-bulk-on" disabled>აქტიურზე დაბრუნება</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="registry-bulk-form-off" disabled title="მონიშნული პროექტები აგენტის პირადი ლინკის პროექტების ჩამონათვალში აღარ გამოჩნდება; ჩანაწერი აქტიური რჩება">აგენტის ლინკიდან დამალვა</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="registry-bulk-form-on" disabled title="მონიშნული პროექტები აგენტის პირადი ლინკის პროექტების ჩამონათვალში ისევ გამოჩნდება">აგენტის ლინკზე ჩვენება</button>
       </div>
       <div class="registry-toolbar-actions">
         <button type="button" class="btn btn-primary btn-sm" id="registry-export">ექსელში გატანა</button>
@@ -2004,6 +2009,7 @@ $agentLinksTab = agentLinksCanManage();
             <th class="col-credit num" title="ჩასარიცხი თანხა (%)">ჩასარიცხი თანხა (%)</th>
             <th class="col-gen cell-center" title="ხელშეკრულების გენერაცია">ხელშ.გენერაცია</th>
             <th class="col-active cell-center" title="აქტიური">აქტ.</th>
+            <th class="col-form cell-center" title="პროექტი ჩანს აგენტის პირადი ლინკის პროექტების ჩამონათვალში (ჩანაწერი აქტიური რჩება)">აგენტის ლინკზე ჩანს</th>
             <th class="col-signed" title="ხელმოწერილი ხელშეკრულება">ხელმოწ.</th>
             <th class="col-actions"></th>
           </tr>
@@ -2072,7 +2078,7 @@ $agentLinksTab = agentLinksCanManage();
           <div class="field" id="ap-commission-pct-field">
             <label for="ap-commission">საკომისიო (%) *</label>
             <input id="ap-commission" type="number" step="0.1" min="0.1" max="100" placeholder="მაგ: 3.5" />
-            <div class="field-error" id="err-ap-commission">შეიყვანეთ 0.1–100 შორის</div>
+            <div class="field-error" id="err-ap-commission">შეიყვანეთ 0.1-100 შორის</div>
           </div>
           <div class="field" id="ap-commission-amount-field" hidden>
             <label for="ap-commissionAmount">საკომისიო ($) *</label>
@@ -2082,7 +2088,7 @@ $agentLinksTab = agentLinksCanManage();
           <div class="field">
             <label for="ap-creditPct">ჩასარიცხი თანხა (%) *</label>
             <input id="ap-creditPct" type="number" step="0.1" min="0.1" max="100" placeholder="მაგ: 10" />
-            <div class="field-error" id="err-ap-creditPct">შეიყვანეთ 0.1–100 შორის</div>
+            <div class="field-error" id="err-ap-creditPct">შეიყვანეთ 0.1-100 შორის</div>
           </div>
         </div>
         <div class="field-row">
@@ -2190,14 +2196,14 @@ $agentLinksTab = agentLinksCanManage();
     const COMPANY_LEGAL_NAME = 'შპს მონოლით ჯგუფი';
 
     /* ═══════════════════════════════════════════════════════════════
-       MONOLITH — Bitrix კონფიგი (შეცვალე პორტალის მნიშვნელობებით)
+       MONOLITH - Bitrix კონფიგი (შეცვალე პორტალის მნიშვნელობებით)
        დეტალები: CONFIG-MONOLITH.md
        ═══════════════════════════════════════════════════════════════ */
     const BITRIX_CONFIG = {
       // REST მოთხოვნები სერვერის proxy-ით (api.php), webhook ბრაუზერში აღარ ჩანს
       apiUrl: window.AGENTS_MODULE.apiUrl,
       iblockTypeId: 'lists',
-      // სააგენტოები — https://crm.monolith.ge/services/lists/24/
+      // სააგენტოები - https://crm.monolith.ge/services/lists/24/
       iblockId: 24,
       fieldMap: {
         agency: 'NAME',                 // საბროკერო კომპანიის დასახელება
@@ -2212,9 +2218,13 @@ $agentLinksTab = agentLinksCanManage();
         active: 'PROPERTY_181',         // აქტიური (_active)
         signedDate: 'PROPERTY_183',     // გაფორმების თარიღი
         validUntil: 'PROPERTY_184',     // მოქმედების ვადა (_13)
+        formVisible: 'PROPERTY_570',    // აგენტის ლინკზე ჩანს (_form)
       },
       // აქტიური: 98=დიახ, 99=არა
       activeEnum: { yes: '98', no: '99' },
+      // აგენტის ლინკზე ჩანს: 142=დიახ, 143=არა, ცარიელი = ჩანს. პროექტი სააგენტოს პირადი ფორმის ჩამონათვალში ჩანს,
+      // თუ ჩანაწერი აქტიურია და ეს ველი "არა" არ არის (custom/agent-links/lib.php: agentLinksFormProjects)
+      formEnum: { yes: '142', no: '143' },
     };
 
     const BITRIX_CRM_CONFIG = {
@@ -2223,20 +2233,20 @@ $agentLinksTab = agentLinksCanManage();
       stageId: 'WON',
       // წყარო: სააგენტო/აგენტი
       sourceId: 'UC_HN9W32',
-      // გადახდები — https://crm.monolith.ge/services/lists/23/
+      // გადახდები - https://crm.monolith.ge/services/lists/23/
       paymentList: {
         iblockTypeId: 'lists',
         iblockId: 23,
-        dealLink: 'PROPERTY_153', // DEAL — ხელშეკრულება (CRM bind)
-        amount: 'PROPERTY_156',   // TANXA — თანხა
+        dealLink: 'PROPERTY_153', // DEAL - ხელშეკრულება (CRM bind)
+        amount: 'PROPERTY_156',   // TANXA - თანხა
       },
-      // აგენტზე გადახდილი საკომისიო — https://crm.monolith.ge/services/lists/25/
+      // აგენტზე გადახდილი საკომისიო - https://crm.monolith.ge/services/lists/25/
       agentCommissionList: {
         iblockTypeId: 'lists',
         iblockId: 25,
-        dealLink: 'PROPERTY_189', // NEW_FIELD — CRM bind
-        amount: 'PROPERTY_188',   // _1 — თანხა
-        comment: 'PROPERTY_190',  // _12 — კომენტარი
+        dealLink: 'PROPERTY_189', // NEW_FIELD - CRM bind
+        amount: 'PROPERTY_188',   // _1 - თანხა
+        comment: 'PROPERTY_190',  // _12 - კომენტარი
       },
       // გადახდების ვალუტა (Money ველი: "1234|GEL")
       paymentCurrencies: ['USD', 'GEL'],
@@ -2244,14 +2254,14 @@ $agentLinksTab = agentLinksCanManage();
         project: 'UF_CRM_1779277729207',
         propertyType: 'UF_CRM_1779277898205',
         propertyNo: 'UF_CRM_1779277613798',
-        propertyNoAlt: '', // ალტ. ბინის № — თუ არ გაქვს, ცარიელი დატოვე
+        propertyNoAlt: '', // ალტ. ბინის № - თუ არ გაქვს, ცარიელი დატოვე
         signedDate: 'UF_CRM_1779278774084', // ხელშეკრულების გაფორმების თარიღი
         paidPct: '', // არაა საჭირო თუ გადახდები სიიდან ითვლება (იბლოკი 23)
         agentLink: 'UF_CRM_1785491867', // ბმა სააგენტოების სიასთან (24)
         formAgency: 'UF_CRM_1790340288', // სააგენტო / აგენტი აგენტის ფორმიდან (addAgentLead.php)
-        agencyName: '', // ოპციონალური — agentLink საკმარისია
+        agencyName: '', // ოპციონალური - agentLink საკმარისია
         clientName: '', // ცარიელი = დილზე მიბმული Contact / Company სახელი
-        // გადახდილი/დახურული — საერთო ყველა იუზერისთვის (ავტომატურად იქმნება თუ ცარიელია)
+        // გადახდილი/დახურული - საერთო ყველა იუზერისთვის (ავტომატურად იქმნება თუ ცარიელია)
         commissionSettled: '',
         comment: 'UF_CRM_AGT_COMMENT', // რეპორტის კომენტარი (იწერება api.php-ით: agents.comment.save)
       },
@@ -2455,7 +2465,7 @@ $agentLinksTab = agentLinksCanManage();
         });
       } catch (error) {
         throw new Error(error.message === 'Failed to fetch'
-          ? 'ქსელის შეცდომა — გახსენით start.bat → http://localhost:8765'
+          ? 'ქსელის შეცდომა - გახსენით start.bat → http://localhost:8765'
           : error.message);
       }
       const text = await response.text();
@@ -2486,16 +2496,17 @@ $agentLinksTab = agentLinksCanManage();
       return window.AGENTS_MODULE.isAdmin === true;
     }
 
+    // ჩატვირთვის დასაჩქარებლად (2026-12-28) აქ მოთხოვნა აღარ იგზავნება: ველების რუკა კოდშია (BITRIX_CONFIG.fieldMap)
+    // და lists.field.get-ის პასუხი არსად გამოიყენებოდა; "საკომისიო დახურული" ველის სახელს რეპორტის ჩატვირთვა აბრუნებს.
     async function bitrixInit() {
       setBitrixStatus('load', 'Bitrix24-თან დაკავშირება…');
-      const fields = await bitrixCall('lists.field.get', {
-        IBLOCK_TYPE_ID: BITRIX_CONFIG.iblockTypeId,
-        IBLOCK_ID: BITRIX_CONFIG.iblockId,
-      });
       if (BITRIX_CONFIG.fieldMap) {
         bitrixFieldMap = { ...BITRIX_CONFIG.fieldMap };
-        bitrixFieldMeta = buildBitrixFieldMetaFromMap(fields, bitrixFieldMap);
       } else {
+        const fields = await bitrixCall('lists.field.get', {
+          IBLOCK_TYPE_ID: BITRIX_CONFIG.iblockTypeId,
+          IBLOCK_ID: BITRIX_CONFIG.iblockId,
+        });
         const stored = loadStoredBitrixFieldMap();
         const built = buildBitrixFieldMap(fields);
         bitrixFieldMap = stored ? { ...built.map, ...stored } : built.map;
@@ -2503,7 +2514,6 @@ $agentLinksTab = agentLinksCanManage();
         storeBitrixFieldMap(bitrixFieldMap);
       }
       bitrixReady = true;
-      await ensureCommissionSettledField();
       const mapped = Object.keys(bitrixFieldMap).length;
       setBitrixStatus('ok', `Bitrix24 დაკავშირებულია · ${mapped} ველი`);
     }
@@ -2541,6 +2551,9 @@ $agentLinksTab = agentLinksCanManage();
           ? (BITRIX_CONFIG.activeEnum?.no || '278')
           : (BITRIX_CONFIG.activeEnum?.yes || '277');
       }
+      if (key === 'formVisible') {
+        return value === false ? BITRIX_CONFIG.formEnum.no : BITRIX_CONFIG.formEnum.yes;
+      }
       if (key === 'commission' || key === 'creditPct') return Number(value);
       if (key === 'signedDate' || key === 'validUntil') {
         return formatBitrixDate(String(value).slice(0, 10));
@@ -2563,6 +2576,8 @@ $agentLinksTab = agentLinksCanManage();
         signedDate: contract.signedDate,
         validUntil: contract.validUntil,
         active: contract.active,
+        // lists.element.update გაუგზავნელ ველს ასუფთავებს - "აგენტის ლინკზე ჩანს" ყოველთვის თან მიდის
+        formVisible: contract.formVisible !== false,
       };
       Object.entries(payload).forEach(([key, value]) => {
         const propKey = bitrixFieldMap[key];
@@ -2614,6 +2629,11 @@ $agentLinksTab = agentLinksCanManage();
       return true;
     }
 
+    // "აგენტის ლინკზე ჩანს": ცარიელი ან "დიახ" = ჩანს, მალავს მხოლოდ "არა"
+    function parseBitrixFormVisible(value) {
+      return String(value ?? '') !== String(BITRIX_CONFIG.formEnum.no);
+    }
+
     function bitrixElementToContract(element) {
       const read = key => getBitrixPropertyValue(element, bitrixFieldMap[key]);
       const phonesRaw = read('phones');
@@ -2627,7 +2647,7 @@ $agentLinksTab = agentLinksCanManage();
       const agency = String(element.NAME || read('agency') || '').trim();
       let project = String(read('project') || '').trim();
       if (!project) {
-        const legacyProject = null; // White Square legacy PROPERTY_609 — მონოლითში არ გამოიყენება
+        const legacyProject = null; // White Square legacy PROPERTY_609 - მონოლითში არ გამოიყენება
         project = String(legacyProject || '').trim();
       }
       const commissionNum = Number.isFinite(commission) ? commission : '';
@@ -2647,6 +2667,7 @@ $agentLinksTab = agentLinksCanManage();
         signedDate,
         validUntil,
         active: parseBitrixActive(read('active')),
+        formVisible: parseBitrixFormVisible(read('formVisible')),
         docType,
         contractGeneratedAt: '',
         signedContracts: [],
@@ -2654,7 +2675,15 @@ $agentLinksTab = agentLinksCanManage();
       };
     }
 
+    // რეესტრი ერთი მოთხოვნით (api.php: agents.registry.load). თუ ის ვერ შესრულდა, მუშაობს ძველი გზა:
+    // lists.element.get 50-50 ჩანაწერად.
     async function bitrixLoadContracts() {
+      try {
+        const data = await bitrixCall('agents.registry.load');
+        if (data && Array.isArray(data.elements)) return data.elements.map(bitrixElementToContract);
+      } catch (error) {
+        console.warn('Registry fast load failed, using lists.element.get:', error);
+      }
       const items = [];
       let start = 0;
       while (true) {
@@ -2711,6 +2740,7 @@ $agentLinksTab = agentLinksCanManage();
         signedDate: c.signedDate || c.date || '',
         validUntil: c.validUntil || '',
         active: c.active !== false,
+        formVisible: c.formVisible !== false,
         contractGeneratedAt: c.contractGeneratedAt || '',
         signedContracts,
         activeHistory: Array.isArray(c.activeHistory) ? c.activeHistory : [],
@@ -2828,12 +2858,14 @@ $agentLinksTab = agentLinksCanManage();
       });
       try {
         await bitrixInit();
+        // რეპორტის მონაცემები რეესტრის პარალელურად იტვირთება; დილები რეესტრის ჩატვირთვის შემდეგ ითვლება
+        const reportDataPromise = bitrixFetchReportData();
         const remoteContracts = await bitrixLoadContracts();
         contracts = remoteContracts.length
           ? mergeLocalContractOverlay(remoteContracts)
           : [];
         saveData();
-        reportDeals = await bitrixLoadReportDeals();
+        reportDeals = await bitrixLoadReportDeals(reportDataPromise);
         populateReportProjectFilter();
       } catch (error) {
         console.warn('Bitrix init/load failed:', error);
@@ -2939,7 +2971,7 @@ $agentLinksTab = agentLinksCanManage();
       const dateMeta = c.contractGeneratedAt
         ? `<span class="gen-meta">${formatDate(c.contractGeneratedAt.slice(0, 10))}</span>`
         : '';
-      if (!canGenerateContract(c)) return dateMeta || '<span class="gen-meta">—</span>';
+      if (!canGenerateContract(c)) return dateMeta || '<span class="gen-meta">-</span>';
       return `<button type="button" class="btn btn-sm btn-ghost" data-generate="${c.id}" title="ხელშეკრულების გენერაცია">გენ.</button>${dateMeta}`;
     }
 
@@ -2969,7 +3001,7 @@ $agentLinksTab = agentLinksCanManage();
     }
 
     function formatDate(iso) {
-      if (!iso) return '—';
+      if (!iso) return '-';
       const [y, m, d] = iso.split('-');
       return `${d}/${m}/${y}`;
     }
@@ -3003,7 +3035,7 @@ $agentLinksTab = agentLinksCanManage();
 
     function parseBankAccount(bank) {
       const text = String(bank || '').trim();
-      if (!text) return '—';
+      if (!text) return '-';
       const match = text.match(/GE\d{2}[A-Z0-9]{16,}/i);
       return match ? match[0] : text;
     }
@@ -3017,34 +3049,34 @@ $agentLinksTab = agentLinksCanManage();
 
     function buildContractReplacements(c) {
       const project = projects.find(p => p.name === c.project) || {};
-      const phone = (c.phones || []).filter(Boolean)[0] || '—';
-      const commission = c.commission != null && c.commission !== '' ? String(c.commission) : '—';
+      const phone = (c.phones || []).filter(Boolean)[0] || '-';
+      const commission = c.commission != null && c.commission !== '' ? String(c.commission) : '-';
       const creditPct = c.creditPct != null && c.creditPct !== '' ? String(c.creditPct) : commission;
       const companyName = COMPANY_LEGAL_NAME;
-      const brokerName = c.agency || '—';
-      const director = project.director || '—';
+      const brokerName = c.agency || '-';
+      const director = project.director || '-';
       const commissionText = isOneTimeDoc(c)
-        ? (commission === '—' ? '—' : `${commission} $`)
-        : (commission === '—' ? '—' : `${commission}%`);
+        ? (commission === '-' ? '-' : `${commission} $`)
+        : (commission === '-' ? '-' : `${commission}%`);
 
       return {
         '[[CONTRACT_DATE]]': escapeXmlText(formatDate(c.signedDate)),
         '[[COMPANY_NAME]]': escapeXmlText(companyName),
-        '[[COMPANY_ID]]': escapeXmlText(project.idCode || '—'),
+        '[[COMPANY_ID]]': escapeXmlText(project.idCode || '-'),
         '[[COMPANY_DIRECTOR]]': escapeXmlText(director),
         '[[BROKER_NAME]]': escapeXmlText(brokerName),
-        '[[BROKER_ID]]': escapeXmlText(c.idCode || '—'),
+        '[[BROKER_ID]]': escapeXmlText(c.idCode || '-'),
         '[[VALID_UNTIL]]': escapeXmlText(formatDate(c.validUntil)),
         '[[COMPANY_NAME_FOOTER]]': escapeXmlText(companyName),
         '[[BROKER_NAME_FOOTER]]': escapeXmlText(brokerName),
         '[[BROKER_ACCOUNT]]': escapeXmlText(parseBankAccount(c.bank)),
         '[[BROKER_REPRESENTATIVE]]': escapeXmlText(c.contactPerson || brokerName),
-        '[[PROJECT_NAME]]': escapeXmlText(c.project || '—'),
+        '[[PROJECT_NAME]]': escapeXmlText(c.project || '-'),
         '[[COMMISSION_PCT]]': escapeXmlText(commission),
         '[[COMMISSION_TEXT]]': escapeXmlText(commissionText),
         '[[CREDIT_PCT]]': escapeXmlText(creditPct),
         '[[BROKER_PHONE]]': escapeXmlText(phone),
-        '[[BROKER_ADDRESS]]': escapeXmlText('—'),
+        '[[BROKER_ADDRESS]]': escapeXmlText('-'),
       };
     }
 
@@ -3061,19 +3093,19 @@ $agentLinksTab = agentLinksCanManage();
         throw new Error('გახსენით start.bat → http://localhost:8765 (file://-დან შაბლონი ვერ ჩაიტვირთება)');
       }
       if (typeof JSZip === 'undefined') {
-        throw new Error('JSZip ბიბლიოთეკა ვერ ჩაიტვირთა — გადატვირთეთ გვერდი ან გაუშვით npm install');
+        throw new Error('JSZip ბიბლიოთეკა ვერ ჩაიტვირთა - გადატვირთეთ გვერდი ან გაუშვით npm install');
       }
       let response;
       try {
         response = await fetch(CONTRACT_TEMPLATE_URL);
       } catch (error) {
         throw new Error(error.message === 'Failed to fetch'
-          ? 'შაბლონი ვერ ჩაიტვირთა — გაუშვით start.bat და გადადით http://localhost:8765-ზე'
+          ? 'შაბლონი ვერ ჩაიტვირთა - გაუშვით start.bat და გადადით http://localhost:8765-ზე'
           : (error.message || 'შაბლონის ჩატვირთვა ვერ მოხერხდა'));
       }
       if (!response.ok) {
         throw new Error(response.status === 404
-          ? 'შაბლონი არ მოიძებნა (templates/contract-template.docx) — გაუშვით: node create-contract-template.js'
+          ? 'შაბლონი არ მოიძებნა (templates/contract-template.docx) - გაუშვით: node create-contract-template.js'
           : `ხელშეკრულების შაბლონი ვერ ჩაიტვირთა (${response.status})`);
       }
       const zip = await JSZip.loadAsync(await response.arrayBuffer());
@@ -3198,7 +3230,7 @@ $agentLinksTab = agentLinksCanManage();
     }
 
     function formatDateTime(iso) {
-      if (!iso) return '—';
+      if (!iso) return '-';
       const d = new Date(iso);
       if (isNaN(d.getTime())) return formatDate(String(iso).slice(0, 10));
       const pad = n => String(n).padStart(2, '0');
@@ -3379,7 +3411,7 @@ $agentLinksTab = agentLinksCanManage();
         return contractForDealProject(agentLookup.get(agentId), deal[F.project]);
       }
 
-      // ბროკერის ველი ცარიელია — პროექტით ავტომატურად არ ვარჩევთ
+      // ბროკერის ველი ცარიელია - პროექტით ავტომატურად არ ვარჩევთ
       if (!agentId) return null;
 
       const project = String(deal[F.project] || '').trim();
@@ -3416,7 +3448,7 @@ $agentLinksTab = agentLinksCanManage();
       const value = (cOrValue && typeof cOrValue === 'object')
         ? cOrValue.commission
         : cOrValue;
-      if (value === '' || value == null) return '—';
+      if (value === '' || value == null) return '-';
       const oneTime = (cOrValue && typeof cOrValue === 'object')
         ? isOneTimeDoc(cOrValue)
         : docType === 'one_time' || docType === 'fixed';
@@ -3614,7 +3646,7 @@ $agentLinksTab = agentLinksCanManage();
       if (contactId && contactMap[contactId]) return contactMap[contactId];
       const companyId = String(deal.COMPANY_ID || '').trim();
       if (companyId && companyMap[companyId]) return companyMap[companyId];
-      return '—';
+      return '-';
     }
 
     function parseBitrixListDate(value) {
@@ -3806,6 +3838,22 @@ $agentLinksTab = agentLinksCanManage();
       };
     }
 
+    // კონტაქტების / კომპანიების სტრიქონები (crm.contact.list, crm.company.list ან agents.report.load) -> {id: სახელი}
+    function addContactNames(map, rows) {
+      (rows || []).forEach(contact => {
+        const name = [contact.NAME, contact.LAST_NAME].filter(Boolean).join(' ').trim();
+        map[String(contact.ID)] = name || '-';
+      });
+      return map;
+    }
+
+    function addCompanyNames(map, rows) {
+      (rows || []).forEach(company => {
+        map[String(company.ID)] = String(company.TITLE || '').trim() || '-';
+      });
+      return map;
+    }
+
     async function bitrixFetchContacts(ids) {
       const map = {};
       const unique = [...new Set(ids.map(String).filter(Boolean))];
@@ -3815,10 +3863,7 @@ $agentLinksTab = agentLinksCanManage();
           filter: { '@ID': chunk },
           select: ['ID', 'NAME', 'LAST_NAME', 'SECOND_NAME'],
         });
-        (batch || []).forEach(contact => {
-          const name = [contact.NAME, contact.LAST_NAME].filter(Boolean).join(' ').trim();
-          map[String(contact.ID)] = name || '—';
-        });
+        addContactNames(map, batch);
       }
       return map;
     }
@@ -3832,9 +3877,7 @@ $agentLinksTab = agentLinksCanManage();
           filter: { '@ID': chunk },
           select: ['ID', 'TITLE'],
         });
-        (batch || []).forEach(company => {
-          map[String(company.ID)] = String(company.TITLE || '').trim() || '—';
-        });
+        addCompanyNames(map, batch);
       }
       return map;
     }
@@ -3919,8 +3962,77 @@ $agentLinksTab = agentLinksCanManage();
       }
     }
 
-    async function bitrixLoadReportDeals() {
+    // რეპორტის მონაცემები ერთი მოთხოვნით (api.php: agents.report.load): დილები, კლიენტების სახელები, გადახდები,
+    // აგენტზე გადახდილი საკომისიო და პასუხისმგებლები. ადრე თითო დილზე ორი მოთხოვნა მიდიოდა და 450 დილზე
+    // დაახლოებით 930 გამოდიოდა. null, თუ მოთხოვნა ვერ შესრულდა - მაშინ ძველი გზა მუშაობს (bitrixLoadReportDealsLegacy).
+    async function bitrixFetchReportData() {
+      try {
+        const data = await bitrixCall('agents.report.load');
+        return data && Array.isArray(data.deals) ? data : null;
+      } catch (error) {
+        console.warn('Report fast load failed, using per-deal requests:', error);
+        return null;
+      }
+    }
+
+    // agents.report.load-ის პასუხი -> რეპორტის სტრიქონები. გამოთვლა იგივეა, რაც ძველ გზაში:
+    // გადახდების ჯამი და აგენტზე გადახდილი საკომისიო დილების მიხედვით, შემდეგ bitrixDealToReportDeal.
+    function reportDataToDeals(data) {
+      const rowsOf = (group, id) => (group && Array.isArray(group[id]) ? group[id] : []);
+      const contactMap = addContactNames({}, data.contacts);
+      const companyMap = addCompanyNames({}, data.companies);
+      const userMap = data.users && typeof data.users === 'object' && !Array.isArray(data.users) ? data.users : {};
+      const paymentTotals = new Map();
+      const agentCommissionPaid = new Map();
+      data.deals.forEach(deal => {
+        const id = String(deal.ID);
+        let total = 0;
+        rowsOf(data.payments, id).forEach(row => {
+          total += parseBitrixMoneyAmount(row.amount);
+        });
+        paymentTotals.set(id, total);
+
+        const commissionRows = rowsOf(data.commissions, id);
+        let paid = 0;
+        const comments = [];
+        commissionRows.forEach(row => {
+          paid += parseBitrixMoneyAmount(row.amount);
+          const text = readBitrixListText(row.comment);
+          if (text) comments.push(text);
+        });
+        agentCommissionPaid.set(id, commissionRows.length
+          ? { paid: Math.round(paid), comment: [...new Set(comments)].join(' · ') }
+          : { paid: 0, comment: '' });
+      });
+      const agentLookup = buildAgentLookup();
+      return data.deals.map(deal => ({
+        ...bitrixDealToReportDeal(deal, contactMap, agentLookup, paymentTotals, agentCommissionPaid, companyMap),
+        responsible: userMap[String(deal.ASSIGNED_BY_ID)] || '',
+      }));
+    }
+
+    // dataPromise: უკვე გაშვებული bitrixFetchReportData() (გვერდის გახსნისას რეესტრის პარალელურად იტვირთება)
+    async function bitrixLoadReportDeals(dataPromise = null) {
       if (!bitrixReady) await bitrixInit();
+      const data = await (dataPromise || bitrixFetchReportData());
+      if (!data) return bitrixLoadReportDealsLegacy();
+
+      const settledField = String(data.settledField || '');
+      if (settledField) {
+        BITRIX_CRM_CONFIG.dealFields.commissionSettled = settledField;
+        ensureSelectIncludes(settledField);
+      } else {
+        // ველი პორტალზე ჯერ არ არსებობს - იქმნება, როგორც ადრე
+        await ensureCommissionSettledField();
+      }
+      await migrateLocalSettledToBitrix(data.deals.map(d => d.ID).filter(Boolean));
+      return reportDataToDeals(data);
+    }
+
+    // ძველი გზა: დილები 50-50-ად და თითო დილზე ცალკე მოთხოვნები. მუშაობს მხოლოდ მაშინ, თუ agents.report.load ვერ შესრულდა.
+    async function bitrixLoadReportDealsLegacy() {
+      if (!bitrixReady) await bitrixInit();
+      await ensureCommissionSettledField();
       const items = [];
       let start = 0;
       while (true) {
@@ -4031,7 +4143,7 @@ $agentLinksTab = agentLinksCanManage();
 
     function renderSignedContractsDetail(c) {
       const docs = getSignedContracts(c);
-      if (!docs.length) return '—';
+      if (!docs.length) return '-';
       return `<div class="signed-docs-list">${docs.map(doc => `
         <div class="signed-doc-row">
           <span class="signed-name" data-detail-view-signed="${c.id}" data-doc-id="${esc(doc.id)}">${esc(doc.name)}</span>
@@ -4042,7 +4154,7 @@ $agentLinksTab = agentLinksCanManage();
 
     function renderActiveHistory(c) {
       const history = Array.isArray(c.activeHistory) ? c.activeHistory : [];
-      if (!history.length) return '—';
+      if (!history.length) return '-';
       return `<div class="active-history-list">${[...history].reverse().map(h => `
         <div class="active-history-row">
           <span class="active-label ${h.active ? 'yes' : 'no'}">${h.active ? 'აქტიური' : 'არააქტიური'}</span>
@@ -4165,12 +4277,12 @@ $agentLinksTab = agentLinksCanManage();
     }
 
     function formatUsd(n) {
-      if (n == null || n === '') return '—';
+      if (n == null || n === '') return '-';
       return '$' + new Intl.NumberFormat('en-US').format(n);
     }
 
     function formatPct(n) {
-      if (n == null || n === '') return '—';
+      if (n == null || n === '') return '-';
       return Number(n).toFixed(2) + '%';
     }
 
@@ -4179,7 +4291,7 @@ $agentLinksTab = agentLinksCanManage();
     }
 
     function formatReportTotal(n) {
-      if (n == null || n === '' || !Number.isFinite(Number(n))) return '—';
+      if (n == null || n === '' || !Number.isFinite(Number(n))) return '-';
       return new Intl.NumberFormat('en-US').format(Math.round(Number(n)));
     }
 
@@ -4193,7 +4305,7 @@ $agentLinksTab = agentLinksCanManage();
       ['propertyValue', 'propertyValueNoVat', 'paidUsd', 'payable', 'paidCommission', 'difference'].forEach(key => {
         const cell = totalRow.querySelector(`[data-total="${key}"]`);
         if (!cell) return;
-        cell.textContent = rows.length ? formatReportTotal(sumReportRows(rows, key)) : '—';
+        cell.textContent = rows.length ? formatReportTotal(sumReportRows(rows, key)) : '-';
         cell.classList.remove('report-amt-ok', 'report-amt-due');
         if (key === 'difference' && rows.length) {
           const diff = sumReportRows(rows, key);
@@ -4207,7 +4319,7 @@ $agentLinksTab = agentLinksCanManage();
     }
 
     function formatAgentPct(v) {
-      return v !== '' && v != null ? `${v}%` : '—';
+      return v !== '' && v != null ? `${v}%` : '-';
     }
 
     function formatCreditPct(v) {
@@ -4424,7 +4536,7 @@ $agentLinksTab = agentLinksCanManage();
           <div class="record-detail-grid">
             <div class="detail-item"><span class="lbl">ID</span><span class="val">${esc(d.leadId)}</span></div>
             <div class="detail-item"><span class="lbl">კლიენტი</span><span class="val">${esc(d.client)}</span></div>
-            <div class="detail-item"><span class="lbl">პასუხისმგებელი</span><span class="val">${d.responsible ? esc(d.responsible) : '—'}</span></div>
+            <div class="detail-item"><span class="lbl">პასუხისმგებელი</span><span class="val">${d.responsible ? esc(d.responsible) : '-'}</span></div>
             <div class="detail-item"><span class="lbl">გაფორმება</span><span class="val">${formatDate(d.signedDate)}</span></div>
             <div class="detail-item"><span class="lbl">პროექტი</span><span class="val">${esc(d.project)}</span></div>
             <div class="detail-item"><span class="lbl">უძ. ტიპი</span><span class="val">${esc(d.propertyType)}</span></div>
@@ -4563,10 +4675,10 @@ $agentLinksTab = agentLinksCanManage();
         <tr>
           <td class="col-r-num">${index + 1}</td>
           <td class="col-r-id cell-id"><a class="deal-id-link" href="${esc(getDealBitrixUrl(d.leadId))}" target="_blank" rel="noopener noreferrer">${esc(d.leadId)}</a></td>
-          <td class="col-r-client">${d.client && d.client !== '—'
+          <td class="col-r-client">${d.client && d.client !== '-'
             ? `<a class="deal-client-link" href="${esc(getDealBitrixUrl(d.leadId))}" target="_blank" rel="noopener noreferrer">${esc(d.client)}</a>`
-            : '—'}</td>
-          <td class="col-r-resp">${d.responsible ? esc(d.responsible) : '—'}</td>
+            : '-'}</td>
+          <td class="col-r-resp">${d.responsible ? esc(d.responsible) : '-'}</td>
           <td class="col-r-date">${formatDate(d.signedDate)}</td>
           <td class="col-r-project">${esc(d.project)}</td>
           <td>${esc(d.propertyType)}</td>
@@ -4740,7 +4852,7 @@ ${dataRows}
       const isActive = c.active !== false;
       row.classList.toggle('row-inactive', !isActive);
       row.classList.toggle('row-expiring', isContractExpiringWithinMonth(c));
-      const label = row.querySelector('.active-label');
+      const label = row.querySelector('.registry-active-cell .active-label');
       if (label) {
         label.textContent = isActive ? 'დიახ' : 'არა';
         label.classList.remove('yes', 'no');
@@ -4748,6 +4860,16 @@ ${dataRows}
       }
       const toggle = row.querySelector('[data-toggle-active]');
       if (toggle) toggle.checked = isActive;
+
+      const onForm = c.formVisible !== false;
+      const formLabel = row.querySelector('.registry-form-cell .active-label');
+      if (formLabel) {
+        formLabel.textContent = onForm ? 'დიახ' : 'არა';
+        formLabel.classList.remove('yes', 'no');
+        formLabel.classList.add(onForm ? 'yes' : 'no');
+      }
+      const formToggle = row.querySelector('[data-toggle-form]');
+      if (formToggle) formToggle.checked = onForm;
 
       const genCell = row.querySelector('.registry-gen-cell');
       if (genCell) {
@@ -4832,8 +4954,8 @@ ${dataRows}
           : `<span class="contract-count-zero">0</span>`;
         return `<tr class="${editingProjectId === p.id ? 'editing' : ''} ${!isActive ? 'row-inactive' : ''}">
           <td class="col-pr-name">${esc(p.name)}</td>
-          <td class="col-pr-code">${p.idCode ? esc(p.idCode) : '—'}</td>
-          <td class="col-pr-director">${p.director ? esc(p.director) : '—'}</td>
+          <td class="col-pr-code">${p.idCode ? esc(p.idCode) : '-'}</td>
+          <td class="col-pr-director">${p.director ? esc(p.director) : '-'}</td>
           <td class="col-pr-contracts">${countCell}</td>
           <td class="col-pr-active">
             <label class="toggle-switch" title="აქტიური / არააქტიური">
@@ -4995,15 +5117,15 @@ ${dataRows}
         </div>
         <div class="detail-item full">
           <span class="lbl">მობ. ტელეფონი</span>
-          <span class="val">${c.phones?.length ? esc(c.phones.join(', ')) : '—'}</span>
+          <span class="val">${c.phones?.length ? esc(c.phones.join(', ')) : '-'}</span>
         </div>
         <div class="detail-item">
           <span class="lbl">საკონტაქტო</span>
-          <span class="val">${c.contactPerson ? esc(c.contactPerson) : '—'}</span>
+          <span class="val">${c.contactPerson ? esc(c.contactPerson) : '-'}</span>
         </div>
         <div class="detail-item">
           <span class="lbl">მეილი</span>
-          <span class="val">${c.email ? esc(c.email) : '—'}</span>
+          <span class="val">${c.email ? esc(c.email) : '-'}</span>
         </div>
         <div class="detail-item">
           <span class="lbl">პროექტი</span>
@@ -5019,7 +5141,7 @@ ${dataRows}
         </div>
         <div class="detail-item">
           <span class="lbl">ჩასარიცხი თანხა</span>
-          <span class="val">${c.creditPct !== '' && c.creditPct != null ? `${c.creditPct}%` : '—'}</span>
+          <span class="val">${c.creditPct !== '' && c.creditPct != null ? `${c.creditPct}%` : '-'}</span>
         </div>
         <div class="detail-item">
           <span class="lbl">ხელშეკრულების გაფორმების თარიღი</span>
@@ -5039,7 +5161,7 @@ ${dataRows}
         </div>
         <div class="detail-item">
           <span class="lbl">ხელშეკრულების გენერაცია</span>
-          <span class="val">${c.contractGeneratedAt ? formatDate(c.contractGeneratedAt.slice(0, 10)) : '—'}</span>
+          <span class="val">${c.contractGeneratedAt ? formatDate(c.contractGeneratedAt.slice(0, 10)) : '-'}</span>
         </div>
         <div class="detail-item full">
           <span class="lbl">ხელმოწერილი ხელშეკრულება</span>
@@ -5109,6 +5231,20 @@ ${dataRows}
           </td>`;
     }
 
+    // "აგენტის ლინკზე ჩანს" სვეტი: პროექტი ჩანს თუ არა სააგენტოს პირადი ფორმის (ჩანართი ⑤-ის ლინკი) პროექტების ჩამონათვალში.
+    // ჩანაწერი აქტიური რჩება - რეპორტი, საკომისიო და ლინკი არ იცვლება. არააქტიური ჩანაწერის პროექტი ფორმაზე ისედაც არ ჩანს.
+    function renderRegistryFormCell(c) {
+      const onForm = c.formVisible !== false;
+      return `
+          <td class="cell-center registry-form-cell">
+            <label class="toggle-switch" title="ჩანს / არ ჩანს აგენტის პირადი ლინკის პროექტების ჩამონათვალში">
+              <input type="checkbox" data-toggle-form="${c.id}" ${onForm ? 'checked' : ''} />
+              <span class="toggle-slider"></span>
+            </label>
+            <span class="active-label ${onForm ? 'yes' : 'no'}">${onForm ? 'დიახ' : 'არა'}</span>
+          </td>`;
+    }
+
     // სააგენტოს ყველა პროექტის გადამრთველი - სააგენტოს უჯრაში. მდგომარეობა სააგენტოს ყველა ჩანაწერიდან ითვლება
     // (არა მხოლოდ ფილტრით ნაჩვენებიდან). კლასი active-label აქ არ გამოიყენება: updateRegistryRow მას სტრიქონში ეძებს.
     function renderRegistryAgentToggle(c) {
@@ -5167,11 +5303,12 @@ ${dataRows}
         <tr class="${rowClass}" data-id="${c.id}">
           ${isFirstInGroup ? renderRegistryAgencyCell(c, groupSize) : ''}
           <td class="registry-select-cell"><label title="მონიშვნა"><input type="checkbox" data-select-row="${esc(c.id)}" ${registrySelected.has(c.id) ? 'checked' : ''} /></label></td>
-          <td class="registry-project-cell">${esc(c.project) || '—'}</td>
+          <td class="registry-project-cell">${esc(c.project) || '-'}</td>
           <td class="num">${formatCommissionLabel(c)}</td>
           <td class="num">${formatCreditPct(c.creditPct)}</td>
           <td class="cell-center registry-gen-cell">${renderGenerateCell(c)}</td>
           ${renderRegistryActiveCell(c, opts, groupItems)}
+          ${renderRegistryFormCell(c)}
           <td>${renderSignedContractsCell(c)}</td>
           <td class="actions-cell">
             <button class="btn-link accent" data-add-project="${c.id}" title="სხვა პროექტის დამატება">+ პროექტი</button>
@@ -5194,6 +5331,8 @@ ${dataRows}
       $('registry-selected-count').textContent = `მონიშნულია: ${selected.length}`;
       $('registry-bulk-off').disabled = !selected.some(c => c.active !== false);
       $('registry-bulk-on').disabled = !selected.some(c => c.active === false);
+      $('registry-bulk-form-off').disabled = !selected.some(c => c.formVisible !== false);
+      $('registry-bulk-form-on').disabled = !selected.some(c => c.formVisible === false);
       const all = $('registry-select-all');
       all.checked = filtered.length > 0 && selected.length === filtered.length;
       all.indeterminate = selected.length > 0 && selected.length < filtered.length;
@@ -5274,13 +5413,74 @@ ${dataRows}
       }
     }
 
+    // ── რეესტრი: პროექტის ჩვენება / დამალვა სააგენტოს პირადი ფორმის ჩამონათვალში ──
+    // იცვლება მხოლოდ ველი "აგენტის ლინკზე ჩანს" (api.php: agents.form.set); ჯერ სერვერი, მერე ადგილობრივი სია.
+    // აბრუნებს შეცვლილი ჩანაწერების რაოდენობას; შეცდომაზე არაფერი იცვლება და -1 ბრუნდება.
+    async function setFormVisibility(items, visible) {
+      const targets = items.filter(c => (c.formVisible !== false) !== visible);
+      if (!targets.length) return 0;
+      const remoteIds = bitrixReady ? targets.filter(c => c.bitrixId).map(c => c.bitrixId) : [];
+      let failed = new Set();
+      try {
+        if (remoteIds.length) {
+          const result = await bitrixCall('agents.form.set', { ids: remoteIds, visible });
+          failed = new Set((result && Array.isArray(result.failed) ? result.failed : []).map(String));
+        }
+      } catch (error) {
+        toast(`ვერ შეინახა: ${error.message}`, 'error');
+        return -1;
+      }
+      let done = 0;
+      targets.forEach(c => {
+        if (c.bitrixId && failed.has(String(c.bitrixId))) return;
+        c.formVisible = visible;
+        done += 1;
+      });
+      saveData();
+      if (failed.size) toast(`${done} ჩანაწერი შეიცვალა, ${failed.size} ვერ შეიცვალა`, 'error');
+      return done;
+    }
+
+    // ერთი ჩანაწერის გადამრთველი "აგენტის ლინკზე ჩანს" სვეტში
+    async function toggleFormVisibility(id, visible, input) {
+      const c = contracts.find(x => x.id === id);
+      if (!c) return;
+      input.disabled = true;
+      const done = await setFormVisibility([c], visible);
+      input.disabled = false;
+      if (!updateRegistryRow(id)) renderAgentsTable();
+      if (done > 0) {
+        toast(visible
+          ? `${c.project || 'პროექტი'}: აგენტის ლინკზე ჩანს`
+          : `${c.project || 'პროექტი'}: აგენტის ლინკზე აღარ ჩანს`);
+      }
+    }
+
+    // მონიშნული ჩანაწერები ერთიანად: აგენტის ლინკიდან დამალვა / აგენტის ლინკზე ჩვენება
+    async function bulkFormVisibility(visible) {
+      const items = getFiltered().filter(c => registrySelected.has(c.id) && (c.formVisible !== false) !== visible);
+      if (!items.length) return;
+      const buttons = [$('registry-bulk-form-off'), $('registry-bulk-form-on')];
+      buttons.forEach(btn => { btn.disabled = true; });
+      const done = await setFormVisibility(items, visible);
+      if (done > 0) {
+        items.forEach(c => {
+          if ((c.formVisible !== false) === visible) registrySelected.delete(c.id);
+        });
+        toast(visible ? `${done} ჩანაწერი აგენტის ლინკზე ჩანს` : `${done} ჩანაწერი აგენტის ლინკზე აღარ ჩანს`);
+      }
+      const scroll = captureScrollState();
+      renderAgentsTable();
+      restoreScrollState(scroll);
+    }
+
     function renderAgentsTable() {
       const filtered = getFiltered();
       const tbody = $('agents-table');
       updateRegistrySelectionUi(filtered);
 
       if (!filtered.length) {
-        tbody.innerHTML = `<tr class="empty-row"><td colspan="9">${contracts.length ? 'ფილტრმა ჩანაწერი ვერ მოიძებნა' : 'ჯერ არ არის დარეგისტრირებული აგენტი'}</td></tr>`;
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="10">${contracts.length ? 'ფილტრმა ჩანაწერი ვერ მოიძებნა' : 'ჯერ არ არის დარეგისტრირებული აგენტი'}</td></tr>`;
         return;
       }
 
@@ -5328,6 +5528,9 @@ ${dataRows}
           openActiveStatusModal(id, newActive);
         });
       });
+      tbody.querySelectorAll('[data-toggle-form]').forEach(inp => {
+        inp.addEventListener('change', () => toggleFormVisibility(inp.dataset.toggleForm, inp.checked, inp));
+      });
       tbody.querySelectorAll('[data-toggle-agent]').forEach(inp => {
         const agentKey = inp.dataset.toggleAgent;
         // მდგომარეობა დაჭერის მომენტში ითვლება: თითო პროექტის გადამრთველი მას ცხრილის გადახატვის გარეშე ცვლის
@@ -5364,7 +5567,7 @@ ${dataRows}
     function openAddProjectModal(id) {
       const c = findContractById(id);
       if (!c) {
-        toast('აგენტის ჩანაწერი ვერ მოიძებნა — სცადეთ გვერდის განახლება', 'error');
+        toast('აგენტის ჩანაწერი ვერ მოიძებნა - სცადეთ გვერდის განახლება', 'error');
         return;
       }
 
@@ -5375,9 +5578,9 @@ ${dataRows}
         <dt>სააგენტო</dt><dd>${esc(c.agency)}</dd>
         <dt>საიდენტიფიკაციო კოდი</dt><dd>${esc(c.idCode)}</dd>
         <dt>საბანკო რეკვიზიტები</dt><dd>${esc(c.bank)}</dd>
-        <dt>მობ. ტელეფონი</dt><dd>${c.phones?.length ? esc(c.phones.join(', ')) : '—'}</dd>
-        <dt>საკონტაქტო</dt><dd>${c.contactPerson ? esc(c.contactPerson) : '—'}</dd>
-        <dt>მეილი</dt><dd>${c.email ? esc(c.email) : '—'}</dd>
+        <dt>მობ. ტელეფონი</dt><dd>${c.phones?.length ? esc(c.phones.join(', ')) : '-'}</dd>
+        <dt>საკონტაქტო</dt><dd>${c.contactPerson ? esc(c.contactPerson) : '-'}</dd>
+        <dt>მეილი</dt><dd>${c.email ? esc(c.email) : '-'}</dd>
       `;
 
       const existingWrap = $('add-project-existing-wrap');
@@ -5410,7 +5613,7 @@ ${dataRows}
       if (sources.length) {
         copyWrap.style.display = 'block';
         copySelect.innerHTML = sources.map(s =>
-          `<option value="${esc(s.key)}">${esc(s.name)} — ${s.count} პროექტი</option>`
+          `<option value="${esc(s.key)}">${esc(s.name)} - ${s.count} პროექტი</option>`
         ).join('');
         copyBtn.textContent = 'პროექტების კოპირება';
         copyBtn.disabled = false;
@@ -5901,7 +6104,7 @@ ${dataRows}
       if (!c) return;
       deleteTargetId = id;
       $('delete-modal-text').textContent =
-        `ნამდვილად გსურთ ამ ჩანაწერის წაშლა: „${c.agency}" — ${c.project}?`;
+        `ნამდვილად გსურთ ამ ჩანაწერის წაშლა: „${c.agency}" - ${c.project}?`;
       $('delete-modal').classList.add('open');
     }
 
@@ -5946,7 +6149,7 @@ ${dataRows}
       e.preventDefault();
       const data = validate();
       if (!data) {
-        toast('შეამოწმეთ ფორმის ველები — რეგისტრაცია ვერ მოხერხდა', 'error');
+        toast('შეამოწმეთ ფორმის ველები - რეგისტრაცია ვერ მოხერხდა', 'error');
         return;
       }
 
@@ -6030,6 +6233,8 @@ ${dataRows}
     $('registry-select-all').addEventListener('change', e => setRegistrySelectAll(e.target.checked));
     $('registry-bulk-off').addEventListener('click', () => openActiveStatusModalForBulk(false));
     $('registry-bulk-on').addEventListener('click', () => openActiveStatusModalForBulk(true));
+    $('registry-bulk-form-off').addEventListener('click', () => bulkFormVisibility(false));
+    $('registry-bulk-form-on').addEventListener('click', () => bulkFormVisibility(true));
     $('report-search').addEventListener('click', () => renderReportTable());
     $('report-reload').addEventListener('click', () => reloadReportDeals());
     $('report-export').addEventListener('click', exportReportExcel);

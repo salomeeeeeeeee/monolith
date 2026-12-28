@@ -12,8 +12,9 @@ $apiUrl  = '/rest/public/addAgentLead.php' . ($agentLink ? '?link=' . rawurlenco
 // პირადი ლინკის ფორმა (2026-12-23): Fix-ის ნაცვლად სავალდებულო "ლიდის ტიპი" - ლიდის ფიქსაცია (სახელი, ტელეფონი)
 // ან რეფერალი (დამატებით პირადი / პასპორტის ნომერი და უძრავი ქონების ველები); ღილაკი: "ლიდის გაგზავნა" /
 // "რეფერალის გაგზავნა". ჩამონათვალები დილის ველებიდან მოდის. საერთო ფორმა უცვლელია. წესები: addAgentLead.php
-// პროექტებიდან მხოლოდ ის ჩანს, რომელზეც ამ სააგენტოს რეესტრში აქტიური ჩანაწერი აქვს (2026-12-24).
-$linkProjects      = $agentLink ? agentLinksActiveProjects($agentLink['AGENCY']) : [];
+// პროექტებიდან მხოლოდ ის ჩანს, რომელზეც ამ სააგენტოს რეესტრში აქტიური ჩანაწერი აქვს (2026-12-24) და რომელიც
+// რეესტრის ჩანართიდან ფორმიდან დამალული არ არის (ველი "აგენტის ლინკზე ჩანს", 2026-12-28).
+$linkProjects      = $agentLink ? agentLinksFormProjects($agentLink['AGENCY']) : [];
 $linkPropertyTypes = $agentLink ? agentLinksDealEnum(AGENT_LINKS_F_PROPERTY_TYPE) : [];
 ?>
 <!DOCTYPE html>

@@ -22,6 +22,8 @@ const AGENT_LINKS_PROP_ACTIVE     = 181;  // "აქტიური"
 const AGENT_LINKS_ACTIVE_YES      = 98;   // "დიახ"
 const AGENT_LINKS_PROP_ID_CODE    = 172;  // საიდენტიფიკაციო კოდი
 const AGENT_LINKS_PROP_PROJECT    = 186;  // პროექტი (ტექსტი)
+const AGENT_LINKS_PROP_FORM       = 570;  // "აგენტის ლინკზე ჩანს": ცარიელი ან "დიახ" = ჩანს (ქმნის custom/setup/agentFormProjects.php)
+const AGENT_LINKS_FORM_NO         = 143;  // "არა"
 
 const AGENT_LINKS_PAGE_URL        = '/custom/agent-landing/';
 const AGENT_LINKS_COOKIE          = 'MAL_S';
@@ -212,9 +214,10 @@ function agentLinksProjectKey($name)
 }
 
 /**
- * რეესტრის სააგენტოები: გასაღები => ['KEY', 'NAME', 'ID_CODE', 'ROWS', 'ACTIVE_ROWS', 'ACTIVE_PROJECTS'].
+ * რეესტრის სააგენტოები: გასაღები => ['KEY', 'NAME', 'ID_CODE', 'ROWS', 'ACTIVE_ROWS', 'FORM_PROJECTS'].
  * რეესტრში ერთ სააგენტოს თითო პროექტზე თითო ჩანაწერი აქვს; აქტიურია, თუ ერთი მაინც აქტიურია.
- * ACTIVE_PROJECTS: აქტიური ჩანაწერების პროექტები (agentLinksProjectKey => true).
+ * FORM_PROJECTS: პროექტები, რომლებიც სააგენტოს პირად ფორმაზე ჩანს (agentLinksProjectKey => true): ჩანაწერი
+ * აქტიურია და ველი "აგენტის ლინკზე ჩანს" არ არის "არა".
  */
 function agentLinksRegistry()
 {
@@ -230,12 +233,13 @@ function agentLinksRegistry()
     $activeField = 'PROPERTY_' . AGENT_LINKS_PROP_ACTIVE;
     $codeField   = 'PROPERTY_' . AGENT_LINKS_PROP_ID_CODE;
     $projectField = 'PROPERTY_' . AGENT_LINKS_PROP_PROJECT;
+    $formField   = 'PROPERTY_' . AGENT_LINKS_PROP_FORM;
     $res = CIBlockElement::GetList(
         ['NAME' => 'ASC', 'ID' => 'ASC'],
         ['IBLOCK_ID' => AGENT_LINKS_REGISTRY_IBLOCK, 'CHECK_PERMISSIONS' => 'N'],
         false,
         false,
-        ['ID', 'NAME', $activeField, $codeField, $projectField]
+        ['ID', 'NAME', $activeField, $codeField, $projectField, $formField]
     );
     while ($row = $res->Fetch()) {
         $name = agentLinksCleanName($row['NAME']);
@@ -244,14 +248,14 @@ function agentLinksRegistry()
             continue;
         }
         if (!isset($cache[$key])) {
-            $cache[$key] = ['KEY' => $key, 'NAME' => $name, 'ID_CODE' => '', 'ROWS' => 0, 'ACTIVE_ROWS' => 0, 'ACTIVE_PROJECTS' => []];
+            $cache[$key] = ['KEY' => $key, 'NAME' => $name, 'ID_CODE' => '', 'ROWS' => 0, 'ACTIVE_ROWS' => 0, 'FORM_PROJECTS' => []];
         }
         $cache[$key]['ROWS']++;
         if ((int)($row[$activeField . '_ENUM_ID'] ?? 0) === AGENT_LINKS_ACTIVE_YES) {
             $cache[$key]['ACTIVE_ROWS']++;
             $projectKey = agentLinksProjectKey($row[$projectField . '_VALUE'] ?? '');
-            if ($projectKey !== '') {
-                $cache[$key]['ACTIVE_PROJECTS'][$projectKey] = true;
+            if ($projectKey !== '' && (int)($row[$formField . '_ENUM_ID'] ?? 0) !== AGENT_LINKS_FORM_NO) {
+                $cache[$key]['FORM_PROJECTS'][$projectKey] = true;
             }
         }
         $code = trim((string)($row[$codeField . '_VALUE'] ?? ''));
@@ -263,11 +267,12 @@ function agentLinksRegistry()
 }
 
 /**
- * პროექტები, რომლებზეც სააგენტოს რეესტრში აქტიური ჩანაწერი აქვს: დილის პროექტის ველის ID => დასახელება.
- * პირადი ფორმის რეფერალის პროექტების ჩამონათვალი და მისი შემოწმება (addAgentLead.php) ამას იყენებს.
- * სახელები ზუსტად უნდა ემთხვეოდეს (ასოების ზომისა და ზედმეტი ჰარების გარდა).
+ * პროექტები, რომლებიც სააგენტოს პირად ფორმაზე ჩანს: რეესტრში ამ პროექტზე აქტიური ჩანაწერი აქვს და ის
+ * ფორმიდან დამალული არ არის (ველი "აგენტის ლინკზე ჩანს", იმართება აგენტების მოდულის რეესტრიდან).
+ * დილის პროექტის ველის ID => დასახელება. პირადი ფორმის რეფერალის პროექტების ჩამონათვალი და მისი შემოწმება
+ * (addAgentLead.php) ამას იყენებს. სახელები ზუსტად უნდა ემთხვეოდეს (ასოების ზომისა და ზედმეტი ჰარების გარდა).
  */
-function agentLinksActiveProjects($agencyName)
+function agentLinksFormProjects($agencyName)
 {
     $agency = agentLinksRegistry()[agentLinksKey($agencyName)] ?? null;
     if (!$agency) {
@@ -275,7 +280,7 @@ function agentLinksActiveProjects($agencyName)
     }
     $projects = [];
     foreach (agentLinksDealEnum(AGENT_LINKS_F_PROJECT) as $id => $name) {
-        if (isset($agency['ACTIVE_PROJECTS'][agentLinksProjectKey($name)])) {
+        if (isset($agency['FORM_PROJECTS'][agentLinksProjectKey($name)])) {
             $projects[$id] = $name;
         }
     }

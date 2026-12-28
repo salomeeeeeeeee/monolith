@@ -9,7 +9,8 @@
  *     ძველ დილებს არ აქვს და მათი წყარო ისევ იცვლება.
  *
  * არ ეხება: ადმინს; BP-ებს და რობოტებს (მაგ. After Sales-ის ასლი წყაროს თან გადაიტანს); ავტორიზაციის
- * გარეშე გაშვებულ კოდს (agent / cron); ავტომატური ლიდების სკრიპტებს (MONOLITH_AUTO_DEAL_SOURCE).
+ * გარეშე გაშვებულ კოდს (agent / cron); ავტომატური ლიდების სკრიპტებს (MONOLITH_AUTO_DEAL_SOURCE);
+ * სისტემის საკუთარ ცვლილებას ($systemChange, მაგ. აგენტის ლიდის ვადის გასვლა - agent_lead_expiry.php).
  *
  * წყარო ბევრი ადგილიდან იცვლება (ბარათი, კანბანი, სია, REST) - ყველა გადის OnBeforeCrmDealAdd /
  * OnBeforeCrmDealUpdate-ზე, ამიტომ დაცვა აქაა. ბარათის ჩამოსაშლელ სიაში იგივე შეზღუდვა
@@ -26,6 +27,9 @@ class MonolithDealSourceLock
 
     const MESSAGE_AGENT = 'წყაროს "სააგენტო/აგენტი" ხელით ვერ აირჩევთ - ის აგენტის ფორმიდან ჩაიწერება. შეცვლა შეუძლია მხოლოდ ადმინისტრატორს.';
     const MESSAGE_AUTO  = 'ავტომატურად შექმნილი დილის წყაროს ვერ შეცვლით. შეცვლა შეუძლია მხოლოდ ადმინისტრატორს.';
+
+    /** true, სანამ სისტემა თვითონ ცვლის წყაროს (კოდი რთავს ცვლილების წინ და თიშავს მის შემდეგ) */
+    public static $systemChange = false;
 
     public static function onBeforeDealAdd(&$fields)
     {
@@ -99,7 +103,7 @@ class MonolithDealSourceLock
     public static function isExempt()
     {
         global $USER;
-        if (defined('MONOLITH_AUTO_DEAL_SOURCE')) {
+        if (self::$systemChange || defined('MONOLITH_AUTO_DEAL_SOURCE')) {
             return true;
         }
         if (!is_object($USER) || !$USER->IsAuthorized() || $USER->IsAdmin()) {

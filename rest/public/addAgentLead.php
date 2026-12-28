@@ -681,7 +681,7 @@ if (!$agentLink || $isReferral) {
 }
 
 // რეფერალი: პროექტი და ქონების ტიპი დილის ველების ჩამონათვალიდან (ID მოწმდება), დანარჩენი - ტექსტი. არცერთი არ არის სავალდებულო.
-// პროექტი მხოლოდ ის მიიღება, რომელზეც სააგენტოს რეესტრში აქტიური ჩანაწერი აქვს (ფორმაც მხოლოდ მათ აჩვენებს).
+// პროექტი მხოლოდ ის მიიღება, რომელიც სააგენტოს ფორმაზე ჩანს: რეესტრში აქტიური ჩანაწერი აქვს და ფორმიდან დამალული არ არის.
 $referralLines = [];
 $referralDealFields = [];
 if ($isReferral) {
@@ -698,10 +698,10 @@ if ($isReferral) {
         if (!isset($options[$enumId])) {
             agentLeadRespond(['status' => 400, 'message' => $label . ': აირჩიეთ მნიშვნელობა ჩამონათვალიდან'], 400);
         }
-        if ($fieldName === AGENT_LINKS_F_PROJECT && !isset(agentLinksActiveProjects($agentLink['AGENCY'])[$enumId])) {
+        if ($fieldName === AGENT_LINKS_F_PROJECT && !isset(agentLinksFormProjects($agentLink['AGENCY'])[$enumId])) {
             agentLeadRespond([
                 'status'  => 400,
-                'message' => 'პროექტი "' . $options[$enumId] . '" თქვენი სააგენტოსთვის აქტიური არ არის. გადატვირთეთ გვერდი და აირჩიეთ პროექტი ჩამონათვალიდან.',
+                'message' => 'პროექტი "' . $options[$enumId] . '" თქვენი სააგენტოსთვის მიუწვდომელია. გადატვირთეთ გვერდი და აირჩიეთ პროექტი ჩამონათვალიდან.',
             ], 400);
         }
         $referralDealFields[$fieldName] = $enumId;

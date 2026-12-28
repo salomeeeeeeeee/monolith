@@ -44,6 +44,34 @@ const AGENTS_MODULE_COMMENT_FIELD = 'UF_CRM_AGT_COMMENT';
 const AGENTS_MODULE_REGISTRY_IBLOCK = 24;
 const AGENTS_MODULE_ACTIVE_PROPERTY = 181;
 const AGENTS_MODULE_ACTIVE_ENUM     = ['yes' => 98, 'no' => 99];
+// რეესტრის ველი "აგენტის ლინკზე ჩანს": 142 = დიახ, 143 = არა, ცარიელი = ჩანს (index.php: BITRIX_CONFIG.formEnum;
+// ველს ქმნის custom/setup/agentFormProjects.php). პროექტი სააგენტოს პირადი ფორმის ჩამონათვალში ჩანს, თუ
+// ჩანაწერი აქტიურია და ეს ველი "არა" არ არის (custom/agent-links/lib.php: agentLinksFormProjects).
+const AGENTS_MODULE_FORM_PROPERTY = 570;
+const AGENTS_MODULE_FORM_ENUM     = ['yes' => 142, 'no' => 143];
+// რეესტრის ველები, რომლებსაც მოდული კითხულობს (index.php: BITRIX_CONFIG.fieldMap); სიის ტიპის ველებში მნიშვნელობის ID
+const AGENTS_MODULE_REGISTRY_PROPERTIES      = [172, 173, 174, 175, 176, 179, 180, 181, 183, 184, 186, 570];
+const AGENTS_MODULE_REGISTRY_ENUM_PROPERTIES = [181, 570];
+
+// რეპორტი (index.php: BITRIX_CRM_CONFIG): გაყიდული დილები წყაროთი "სააგენტო/აგენტი"
+const AGENTS_MODULE_REPORT_FILTER = ['=STAGE_ID' => 'WON', '=SOURCE_ID' => 'UC_HN9W32', '=CATEGORY_ID' => 0];
+const AGENTS_MODULE_REPORT_DATE_FIELD = 'UF_CRM_1779278774084';   // ხელშეკრულების გაფორმების თარიღი
+const AGENTS_MODULE_REPORT_SELECT = [
+    'ID', 'OPPORTUNITY', 'CONTACT_ID', 'COMPANY_ID', 'STAGE_ID', 'SOURCE_ID', 'COMMENTS', 'ASSIGNED_BY_ID',
+    'UF_CRM_1779277729207',
+    'UF_CRM_1779277898205',
+    'UF_CRM_1779277613798',
+    'UF_CRM_1779278774084',
+    'UF_CRM_1785491867',
+    'UF_CRM_1790340288',
+    'UF_CRM_AGT_COMMENT',
+];
+// "აგენტის საკომისიო დახურული" (index.php-ის ensureCommissionSettledField ქმნის, თუ არ არსებობს)
+const AGENTS_MODULE_SETTLED_FIELD  = 'UF_CRM_AGT_SETTLED';
+const AGENTS_MODULE_SETTLED_XML_ID = 'MONOLITH_AGT_SETTLED';
+// გადახდები (სია 23): 153 დილი, 156 თანხა. აგენტზე გადახდილი საკომისიო (სია 25): 189 დილი, 188 თანხა, 190 კომენტარი
+const AGENTS_MODULE_PAYMENTS    = ['iblock' => 23, 'deal' => 153, 'fields' => ['amount' => 156]];
+const AGENTS_MODULE_COMMISSIONS = ['iblock' => 25, 'deal' => 189, 'fields' => ['amount' => 188, 'comment' => 190]];
 
 function agentsModuleRespond(array $payload, $httpCode = 200)
 {
@@ -103,6 +131,122 @@ function agentsModuleCleanProjects($list)
     return $result;
 }
 
+/** მომხმარებლების სახელები: [id => "სახელი გვარი"] */
+function agentsModuleUserNames(array $ids)
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    $names = [];
+    if ($ids) {
+        $users = UserTable::getList([
+            'select' => ['ID', 'NAME', 'LAST_NAME', 'LOGIN'],
+            'filter' => ['@ID' => $ids],
+        ]);
+        while ($u = $users->fetch()) {
+            $name = trim($u['NAME'] . ' ' . $u['LAST_NAME']);
+            $names[(string)$u['ID']] = $name !== '' ? $name : $u['LOGIN'];
+        }
+    }
+    return $names;
+}
+
+/**
+ * რეესტრის მონიშნული ჩანაწერების ერთი "დიახ / არა" ველის შეცვლა: {ids: [..], <$paramName>: true|false}.
+ * იცვლება მხოლოდ ეს ველი, დანარჩენ ველებს არ ეხება. თუ რომელიმე ID რეესტრის ჩანაწერი არ არის, არაფერი იცვლება.
+ * პასუხი: {<$paramName>, updated: [id..], failed: [id..]} - ბაზიდან გადამოწმებული.
+ */
+function agentsModuleSetRegistryFlag(array $params, $paramName, $propertyId, array $enum)
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', (array)($params['ids'] ?? [])))));
+    if (!$ids) {
+        agentsModuleError('EMPTY_LIST', 'ჩანაწერი მონიშნული არ არის', 400);
+    }
+    if (!is_bool($params[$paramName] ?? null)) {
+        agentsModuleError('INVALID_VALUE', 'მიუთითეთ ' . $paramName . ': true ან false', 400);
+    }
+    if (!Loader::includeModule('iblock')) {
+        agentsModuleError('IBLOCK_NOT_AVAILABLE', 'სიების მოდული მიუწვდომელია', 500);
+    }
+    $enumId = $enum[$params[$paramName] ? 'yes' : 'no'];
+    $registryFilter = ['IBLOCK_ID' => AGENTS_MODULE_REGISTRY_IBLOCK, 'ID' => $ids, 'CHECK_PERMISSIONS' => 'N'];
+
+    $found = [];
+    $res = \CIBlockElement::GetList([], $registryFilter, false, false, ['ID']);
+    while ($row = $res->Fetch()) {
+        $found[] = (int)$row['ID'];
+    }
+    $missing = array_diff($ids, $found);
+    if ($missing) {
+        agentsModuleError('NOT_FOUND', 'რეესტრში ვერ მოიძებნა: ' . implode(', ', $missing), 404);
+    }
+
+    foreach ($found as $id) {
+        \CIBlockElement::SetPropertyValuesEx($id, AGENTS_MODULE_REGISTRY_IBLOCK, [$propertyId => $enumId]);
+    }
+
+    $updated = [];
+    $failed = [];
+    $res = \CIBlockElement::GetList([], $registryFilter, false, false, ['ID', 'PROPERTY_' . $propertyId]);
+    while ($row = $res->Fetch()) {
+        if ((int)$row['PROPERTY_' . $propertyId . '_ENUM_ID'] === $enumId) {
+            $updated[] = (string)$row['ID'];
+        } else {
+            $failed[] = (string)$row['ID'];
+        }
+    }
+    agentsModuleRespond(['result' => [$paramName => $params[$paramName], 'updated' => $updated, 'failed' => $failed]]);
+}
+
+/** დილის ველის მნიშვნელობა ისე, როგორც REST აბრუნებს: ტექსტად, ცარიელი = null, თარიღი ISO ფორმატით */
+function agentsModuleRestValue($value)
+{
+    if ($value instanceof \Bitrix\Main\Type\DateTime) {
+        return $value->format('Y-m-d\TH:i:sP');
+    }
+    if ($value instanceof \Bitrix\Main\Type\Date) {
+        return $value->format('Y-m-d');
+    }
+    if (is_bool($value)) {
+        return $value ? '1' : '0';
+    }
+    if ($value === null || $value === '' || is_array($value)) {
+        return null;
+    }
+    return (string)$value;
+}
+
+/**
+ * სიის ჩანაწერები დილების მიხედვით: [დილის ID => [[ველი => მნიშვნელობა], ..]], ჩანაწერის ID-ის ზრდადობით.
+ * $config: ['iblock' => სია, 'deal' => დილის ველის ID, 'fields' => [სახელი => ველის ID]]
+ */
+function agentsModuleListRowsByDeal(array $config, array $dealIds)
+{
+    $rows = [];
+    if (!$dealIds) {
+        return $rows;
+    }
+    $dealKey = 'PROPERTY_' . $config['deal'];
+    $select = ['ID', $dealKey];
+    foreach ($config['fields'] as $propertyId) {
+        $select[] = 'PROPERTY_' . $propertyId;
+    }
+    $res = \CIBlockElement::GetList(
+        ['ID' => 'ASC'],
+        ['IBLOCK_ID' => $config['iblock'], 'CHECK_PERMISSIONS' => 'N', $dealKey => array_map('strval', $dealIds)],
+        false,
+        false,
+        $select
+    );
+    while ($row = $res->Fetch()) {
+        $item = [];
+        foreach ($config['fields'] as $name => $propertyId) {
+            $value = $row['PROPERTY_' . $propertyId . '_VALUE'] ?? null;
+            $item[$name] = $value === null ? null : (string)$value;
+        }
+        $rows[(string)$row[$dealKey . '_VALUE']][] = $item;
+    }
+    return $rows;
+}
+
 global $USER;
 if (!agentsModuleCanAccess()) {
     agentsModuleError('ACCESS_DENIED', 'წვდომა არ გაქვთ', 403);
@@ -132,19 +276,7 @@ if ($method === 'agents.projects.save') {
 }
 // დილების პასუხისმგებლების სახელები რეპორტისთვის: {ids: [..]} -> {id: "სახელი გვარი"}
 if ($method === 'agents.users.names') {
-    $ids = array_values(array_unique(array_filter(array_map('intval', (array)($params['ids'] ?? [])))));
-    $names = [];
-    if ($ids) {
-        $users = UserTable::getList([
-            'select' => ['ID', 'NAME', 'LAST_NAME', 'LOGIN'],
-            'filter' => ['@ID' => $ids],
-        ]);
-        while ($u = $users->fetch()) {
-            $name = trim($u['NAME'] . ' ' . $u['LAST_NAME']);
-            $names[(string)$u['ID']] = $name !== '' ? $name : $u['LOGIN'];
-        }
-    }
-    agentsModuleRespond(['result' => $names]);
+    agentsModuleRespond(['result' => agentsModuleUserNames((array)($params['ids'] ?? []))]);
 }
 
 // რეპორტის კომენტარი: {dealId, comment}. მხოლოდ ამ ველში იწერება, დილის განახლების გარეშე,
@@ -170,48 +302,127 @@ if ($method === 'agents.comment.save') {
     agentsModuleRespond(['result' => ['dealId' => (string)$dealId, 'comment' => $comment]]);
 }
 
-// რეესტრის მონიშნული ჩანაწერების ერთიანად გადაყვანა აქტიურზე / არააქტიურზე: {ids: [..], active: true|false}.
-// იცვლება მხოლოდ ველი "აქტიური", დანარჩენ ველებს არ ეხება. თუ რომელიმე ID რეესტრის ჩანაწერი არ არის,
-// არაფერი იცვლება. პასუხი: {active, updated: [id..], failed: [id..]} - ბაზიდან გადამოწმებული.
+// რეესტრის მონიშნული ჩანაწერების ერთიანად გადაყვანა აქტიურზე / არააქტიურზე: {ids: [..], active: true|false}
 if ($method === 'agents.active.set') {
-    $ids = array_values(array_unique(array_filter(array_map('intval', (array)($params['ids'] ?? [])))));
-    if (!$ids) {
-        agentsModuleError('EMPTY_LIST', 'ჩანაწერი მონიშნული არ არის', 400);
-    }
-    if (!is_bool($params['active'] ?? null)) {
-        agentsModuleError('INVALID_ACTIVE', 'მიუთითეთ active: true ან false', 400);
-    }
+    agentsModuleSetRegistryFlag($params, 'active', AGENTS_MODULE_ACTIVE_PROPERTY, AGENTS_MODULE_ACTIVE_ENUM);
+}
+// პროექტის ჩვენება / დამალვა სააგენტოს პირადი ფორმის ჩამონათვალში: {ids: [..], visible: true|false}
+if ($method === 'agents.form.set') {
+    agentsModuleSetRegistryFlag($params, 'visible', AGENTS_MODULE_FORM_PROPERTY, AGENTS_MODULE_FORM_ENUM);
+}
+
+// რეესტრის ყველა ჩანაწერი ერთი მოთხოვნით (ადრე lists.element.get 50-50 ჩანაწერად, რიგრიგობით მოდიოდა).
+// გასაღებები იგივეა, რაც REST-ში (ID, NAME, PROPERTY_<ID>); მნიშვნელობა პირდაპირ, ცარიელი ველი პასუხში არ არის.
+if ($method === 'agents.registry.load') {
     if (!Loader::includeModule('iblock')) {
         agentsModuleError('IBLOCK_NOT_AVAILABLE', 'სიების მოდული მიუწვდომელია', 500);
     }
-    $enumId = AGENTS_MODULE_ACTIVE_ENUM[$params['active'] ? 'yes' : 'no'];
-    $registryFilter = ['IBLOCK_ID' => AGENTS_MODULE_REGISTRY_IBLOCK, 'ID' => $ids, 'CHECK_PERMISSIONS' => 'N'];
-
-    $found = [];
-    $res = \CIBlockElement::GetList([], $registryFilter, false, false, ['ID']);
+    $select = ['ID', 'NAME'];
+    foreach (AGENTS_MODULE_REGISTRY_PROPERTIES as $propertyId) {
+        $select[] = 'PROPERTY_' . $propertyId;
+    }
+    $elements = [];
+    $res = \CIBlockElement::GetList(
+        ['ID' => 'ASC'],
+        ['IBLOCK_ID' => AGENTS_MODULE_REGISTRY_IBLOCK, 'CHECK_PERMISSIONS' => 'N'],
+        false,
+        false,
+        $select
+    );
     while ($row = $res->Fetch()) {
-        $found[] = (int)$row['ID'];
+        $element = ['ID' => (string)$row['ID'], 'NAME' => (string)$row['NAME']];
+        foreach (AGENTS_MODULE_REGISTRY_PROPERTIES as $propertyId) {
+            $key = 'PROPERTY_' . $propertyId;
+            $suffix = in_array($propertyId, AGENTS_MODULE_REGISTRY_ENUM_PROPERTIES, true) ? '_ENUM_ID' : '_VALUE';
+            $value = $row[$key . $suffix] ?? null;
+            if ($value !== null && $value !== '') {
+                $element[$key] = (string)$value;
+            }
+        }
+        $elements[] = $element;
     }
-    $missing = array_diff($ids, $found);
-    if ($missing) {
-        agentsModuleError('NOT_FOUND', 'რეესტრში ვერ მოიძებნა: ' . implode(', ', $missing), 404);
+    agentsModuleRespond(['result' => ['elements' => $elements]]);
+}
+
+// რეპორტის ყველა მონაცემი ერთი მოთხოვნით. ადრე ბრაუზერი თითო დილზე ორ მოთხოვნას აგზავნიდა (გადახდები და
+// აგენტზე გადახდილი საკომისიო) და დილებს 50-50-ად კითხულობდა - 450 დილზე დაახლოებით 930 მოთხოვნა.
+// დილების ველები იმავე სახითაა, როგორც crm.deal.list-ში; გამოთვლები ისევ index.php-შია.
+if ($method === 'agents.report.load') {
+    if (!Loader::includeModule('crm') || !Loader::includeModule('iblock')) {
+        agentsModuleError('CRM_NOT_AVAILABLE', 'CRM მოდული მიუწვდომელია', 500);
     }
 
-    foreach ($found as $id) {
-        \CIBlockElement::SetPropertyValuesEx($id, AGENTS_MODULE_REGISTRY_IBLOCK, [AGENTS_MODULE_ACTIVE_PROPERTY => $enumId]);
-    }
-
-    $updated = [];
-    $failed = [];
-    $res = \CIBlockElement::GetList([], $registryFilter, false, false, ['ID', 'PROPERTY_' . AGENTS_MODULE_ACTIVE_PROPERTY]);
-    while ($row = $res->Fetch()) {
-        if ((int)$row['PROPERTY_' . AGENTS_MODULE_ACTIVE_PROPERTY . '_ENUM_ID'] === $enumId) {
-            $updated[] = (string)$row['ID'];
-        } else {
-            $failed[] = (string)$row['ID'];
+    $settledField = '';
+    foreach ([['XML_ID' => AGENTS_MODULE_SETTLED_XML_ID], ['FIELD_NAME' => AGENTS_MODULE_SETTLED_FIELD]] as $ufFilter) {
+        $uf = \CUserTypeEntity::GetList([], ['ENTITY_ID' => 'CRM_DEAL'] + $ufFilter)->Fetch();
+        if ($uf) {
+            $settledField = (string)$uf['FIELD_NAME'];
+            break;
         }
     }
-    agentsModuleRespond(['result' => ['active' => $params['active'], 'updated' => $updated, 'failed' => $failed]]);
+    $select = AGENTS_MODULE_REPORT_SELECT;
+    if ($settledField !== '') {
+        $select[] = $settledField;
+    }
+
+    $deals = [];
+    $dealIds = [];
+    $contactIds = [];
+    $companyIds = [];
+    $userIds = [];
+    $rows = DealTable::getList([
+        'select' => $select,
+        'filter' => AGENTS_MODULE_REPORT_FILTER,
+        'order'  => [AGENTS_MODULE_REPORT_DATE_FIELD => 'DESC', 'ID' => 'DESC'],
+    ]);
+    while ($row = $rows->fetch()) {
+        $deal = [];
+        foreach ($select as $field) {
+            $deal[$field] = agentsModuleRestValue($row[$field] ?? null);
+        }
+        $deals[] = $deal;
+        $dealIds[] = (int)$row['ID'];
+        $contactIds[(int)$row['CONTACT_ID']] = true;
+        $companyIds[(int)$row['COMPANY_ID']] = true;
+        $userIds[] = (int)$row['ASSIGNED_BY_ID'];
+    }
+    unset($contactIds[0], $companyIds[0]);
+
+    $contacts = [];
+    if ($contactIds) {
+        $rows = \Bitrix\Crm\ContactTable::getList([
+            'select' => ['ID', 'NAME', 'LAST_NAME', 'SECOND_NAME'],
+            'filter' => ['@ID' => array_keys($contactIds)],
+        ]);
+        while ($row = $rows->fetch()) {
+            $contacts[] = [
+                'ID'          => (string)$row['ID'],
+                'NAME'        => agentsModuleRestValue($row['NAME']),
+                'LAST_NAME'   => agentsModuleRestValue($row['LAST_NAME']),
+                'SECOND_NAME' => agentsModuleRestValue($row['SECOND_NAME']),
+            ];
+        }
+    }
+    $companies = [];
+    if ($companyIds) {
+        $rows = \Bitrix\Crm\CompanyTable::getList([
+            'select' => ['ID', 'TITLE'],
+            'filter' => ['@ID' => array_keys($companyIds)],
+        ]);
+        while ($row = $rows->fetch()) {
+            $companies[] = ['ID' => (string)$row['ID'], 'TITLE' => agentsModuleRestValue($row['TITLE'])];
+        }
+    }
+
+    agentsModuleRespond(['result' => [
+        'settledField' => $settledField,
+        'deals'        => $deals,
+        'contacts'     => $contacts,
+        'companies'    => $companies,
+        'payments'     => (object)agentsModuleListRowsByDeal(AGENTS_MODULE_PAYMENTS, $dealIds),
+        'commissions'  => (object)agentsModuleListRowsByDeal(AGENTS_MODULE_COMMISSIONS, $dealIds),
+        'users'        => (object)agentsModuleUserNames($userIds),
+    ]]);
 }
 
 if (!in_array($method, AGENTS_MODULE_METHODS, true)) {
@@ -226,6 +437,26 @@ if (strpos($method, 'lists.') === 0) {
         : AGENTS_MODULE_WRITE_IBLOCKS;
     if (!in_array((int)($params['IBLOCK_ID'] ?? 0), $allowed, true)) {
         agentsModuleError('ACCESS_DENIED', 'ეს სია მოდულისთვის დაშვებული არ არის', 403);
+    }
+}
+
+// lists.element.update გაუგზავნელ ველს ასუფთავებს. განახლებამდე გახსნილი (გადაუტვირთავი) გვერდი "აგენტის ლინკზე ჩანს"
+// ველს არ აგზავნის, ამიტომ ასეთ დროს შენახული მნიშვნელობა რჩება - დამალული პროექტი ფორმაზე თავისით არ ბრუნდება.
+if ($method === 'lists.element.update' && is_array($params['FIELDS'] ?? null)) {
+    $formKey   = 'PROPERTY_' . AGENTS_MODULE_FORM_PROPERTY;
+    $elementId = (int)($params['ELEMENT_ID'] ?? 0);
+    if (!array_key_exists($formKey, $params['FIELDS']) && $elementId > 0 && Loader::includeModule('iblock')) {
+        $row = \CIBlockElement::GetList(
+            [],
+            ['IBLOCK_ID' => AGENTS_MODULE_REGISTRY_IBLOCK, 'ID' => $elementId, 'CHECK_PERMISSIONS' => 'N'],
+            false,
+            false,
+            ['ID', $formKey]
+        )->Fetch();
+        $enumId = (int)($row[$formKey . '_ENUM_ID'] ?? 0);
+        if ($enumId > 0) {
+            $params['FIELDS'][$formKey] = $enumId;
+        }
     }
 }
 

@@ -9,6 +9,9 @@ require_once __DIR__ . '/won_stage_lock.php';
 // დილის წყარო: "სააგენტო/აგენტი" ხელით ვერ აირჩევა, ავტომატურად შექმნილი დილის წყარო არ იცვლება (ადმინის გარდა)
 require_once __DIR__ . '/deal_source_lock.php';
 
+// აგენტის ლიდის ვადა: შექმნიდან 3 თვის შემდეგ ისევ "Agent Leads" სტადიაზე მყოფი დილის წყარო იცვლება (agent)
+require_once __DIR__ . '/agent_lead_expiry.php';
+
 // ბინის გარეშე დილი რეზერვაციაზე / ხელშეკრულებაზე / გაყიდულზე ვერ გადადის
 require_once __DIR__ . '/apartment_stage_guard.php';
 
