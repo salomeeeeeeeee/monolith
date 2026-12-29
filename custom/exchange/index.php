@@ -156,6 +156,7 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 			<div class="filters">
 				<div><label for="fType">ქონების ტიპი</label><select id="fType"></select></div>
 				<div><label for="fBlock">ბლოკი</label><select id="fBlock"></select></div>
+				<div><label for="fSector">სექტორი</label><select id="fSector"></select></div>
 				<div><label for="fProject">პროექტი</label><select id="fProject"></select></div>
 				<div><label for="fFloor">სართული</label><input type="text" id="fFloor" placeholder="მაგ. 10 ან 10-15"></div>
 				<div><label for="fArea">ფართი მ²</label><input type="text" id="fArea" placeholder="მაგ. 80-120"></div>
@@ -259,18 +260,29 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 			<div class="card">
 				<h2><span class="num">2</span> დოკუმენტის გენერაცია</h2>
 				<?php if (!$templates): ?>
-					<div class="alert err">დოკუმენტის შაბლონი (Disk #<?= (int)PropertyExchange::DOC_ID ?>) ვერ მოიძებნა.</div>
+					<div class="alert err">Disk-ის საქაღალდეში (#<?= (int)PropertyExchange::DOC_FOLDER ?>) .docx დოკუმენტი ვერ მოიძებნა.</div>
 				<?php else: ?>
-					<?php foreach ($templates as $t): ?>
-						<div class="tpl">
-							<div class="tpl-ic">DOC</div>
-							<div class="tpl-name"><b><?= $h($t['display_name']) ?></b><div class="hint">დოკუმენტი შეივსება დილის, კლიენტის, ძველი და ახალი ქონების მონაცემებით</div></div>
-							<div class="tpl-btns">
-								<button type="button" class="btn primary small gen" data-doc="<?= (int)$t['ID'] ?>" data-type="pdf">PDF</button>
-								<button type="button" class="btn ghost small gen" data-doc="<?= (int)$t['ID'] ?>" data-type="docx">Word</button>
-							</div>
+					<div class="tpl">
+						<div class="tpl-ic">DOC</div>
+						<div class="tpl-name">
+							<select id="docSel">
+								<option value="">აირჩიეთ დოკუმენტი (<?= count($templates) ?>)</option>
+								<?php $group = null; foreach ($templates as $t): ?>
+									<?php if ($t['group'] !== $group): ?>
+										<?= $group !== null ? '</optgroup>' : '' ?><optgroup label="<?= $h($t['group']) ?>">
+										<?php $group = $t['group']; ?>
+									<?php endif; ?>
+									<option value="<?= (int)$t['ID'] ?>"><?= $h($t['display_name'] . ($t['info'] !== '' ? ' — ' . $t['info'] : '')) ?></option>
+								<?php endforeach; ?>
+								<?= $group !== null ? '</optgroup>' : '' ?>
+							</select>
+							<div class="hint">დოკუმენტი შეივსება დილის, კლიენტის, ძველი და ახალი ქონების მონაცემებით. შეგიძლიათ რამდენიმე დოკუმენტის ჩამოტვირთვა.</div>
 						</div>
-					<?php endforeach; ?>
+						<div class="tpl-btns">
+							<button type="button" class="btn primary small gen" data-type="pdf" disabled>PDF</button>
+							<button type="button" class="btn ghost small gen" data-type="docx" disabled>Word</button>
+						</div>
+					</div>
 				<?php endif; ?>
 				<div class="doclist" id="docList"></div>
 			</div>
@@ -487,12 +499,13 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 		return [Math.min(a, b), Math.max(a, b)];
 	}
 	function render() {
-		var t = $('fType').value, b = $('fBlock').value, pr = $('fProject').value;
+		var t = $('fType').value, b = $('fBlock').value, sc = $('fSector').value, pr = $('fProject').value;
 		var fl = range($('fFloor').value), ar = range($('fArea').value);
 		var q = $('fSearch').value.trim().toLowerCase();
 		var list = items.filter(function (it) {
 			if (t && it.productType !== t) return false;
 			if (b && it.block !== b) return false;
+			if (sc && it.sector !== sc) return false;
 			if (pr && it.project !== pr) return false;
 			if (fl) { var f = parseFloat(it.floor); if (isNaN(f) || f < fl[0] || f > fl[1]) return false; }
 			if (ar && (it.totalArea < ar[0] || it.totalArea > ar[1])) return false;
@@ -512,14 +525,14 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 			picker.innerHTML = '<div class="empty">ფილტრით თავისუფალი ქონება ვერ მოიძებნა.</div>';
 			return;
 		}
-		var html = '<table class="tbl"><thead><tr><th>№</th><th>ტიპი</th><th>პროექტი</th><th>ბლოკი</th><th class="r">სართ.</th>'
+		var html = '<table class="tbl"><thead><tr><th>№</th><th>ტიპი</th><th>პროექტი</th><th>ბლოკი</th><th>სექტორი</th><th class="r">სართ.</th>'
 			+ '<th class="r">ფართი</th><th class="r">ფასი</th><th class="r">კვ.მ</th><th class="r">სხვაობა ფასში</th><th class="r">ფართში</th></tr></thead><tbody>';
 		list.slice(0, 300).forEach(function (it) {
 			var pd = it.price - (OLD ? OLD.price : 0);
 			var ad = it.totalArea - (OLD ? OLD.area : 0);
 			html += '<tr data-id="' + it.id + '"' + (selected && selected.id === it.id ? ' class="sel"' : '') + '>'
 				+ '<td><b>' + esc(it.number) + '</b></td><td>' + esc(it.productType) + '</td><td>' + esc(it.project) + '</td>'
-				+ '<td>' + esc(it.block) + '</td><td class="r">' + esc(it.floor) + '</td>'
+				+ '<td>' + esc(it.block) + '</td><td>' + esc(it.sector || '') + '</td><td class="r">' + esc(it.floor) + '</td>'
 				+ '<td class="r">' + num(it.totalArea) + ' მ²</td><td class="r">' + money(it.price) + '</td><td class="r">' + money(it.kvmPrice) + '</td>'
 				+ '<td class="r ' + cls(pd) + '">' + signed(pd) + '</td><td class="r ' + cls(ad) + '">' + signedNum(ad) + '</td></tr>';
 		});
@@ -536,7 +549,7 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 		var areas = [];
 		if (selected.livingArea) areas.push('საცხოვრებელი ' + num(selected.livingArea) + ' მ²');
 		if (selected.balconyArea) areas.push('აივანი ' + num(selected.balconyArea) + ' მ²');
-		$('chosen').innerHTML = '<div class="ttl">არჩეული: ' + esc(selected.productType) + ' #' + esc(selected.number) + ', ბლოკი ' + esc(selected.block)
+		$('chosen').innerHTML = '<div class="ttl">არჩეული: ' + esc(selected.productType) + ' #' + esc(selected.number) + ', ბლოკი ' + esc(selected.block) + (selected.sector ? ', სექტორი ' + esc(selected.sector) : '')
 			+ ', სართული ' + esc(selected.floor) + (selected.project ? ' (' + esc(selected.project) + ')' : '') + '</div>'
 			+ '<div>ფართი: <b>' + num(selected.totalArea) + ' მ²</b>' + (areas.length ? ' (' + areas.join(', ') + ')' : '')
 			+ '</div>'
@@ -546,7 +559,7 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 		setStale();
 		$('calcHint').textContent = 'დააჭირეთ „გამოთვლა".';
 	});
-	['fType', 'fBlock', 'fProject', 'fSort'].forEach(function (id) { $(id).addEventListener('change', render); });
+	['fType', 'fBlock', 'fSector', 'fProject', 'fSort'].forEach(function (id) { $(id).addEventListener('change', render); });
 	['fFloor', 'fArea', 'fSearch'].forEach(function (id) { $(id).addEventListener('input', render); });
 
 	var fd0 = new FormData();
@@ -557,6 +570,7 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 		var types = uniq('productType');
 		fillSelect($('fType'), types, OLD && types.indexOf(OLD.type) !== -1 ? OLD.type : '', 'ყველა');
 		fillSelect($('fBlock'), uniq('block'), '', 'ყველა');
+		fillSelect($('fSector'), uniq('sector'), '', 'ყველა');
 		var projects = uniq('project');
 		fillSelect($('fProject'), projects, OLD && projects.indexOf(OLD.project) !== -1 ? OLD.project : '', 'ყველა');
 		render();
@@ -721,17 +735,23 @@ $icon = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="cur
 		});
 	});
 
-	// ეტაპი 2: გენერაცია
+	// ეტაპი 2: გენერაცია (დოკუმენტი ჩამოსაშლელიდან)
+	function syncGen() {
+		var on = !!($('docSel') && $('docSel').value);
+		Array.prototype.forEach.call(document.querySelectorAll('.gen'), function (b) { b.disabled = !on; });
+	}
+	if ($('docSel')) $('docSel').addEventListener('change', syncGen);
 	Array.prototype.forEach.call(document.querySelectorAll('.gen'), function (btn) {
 		btn.addEventListener('click', function () {
 			formError.classList.add('hidden');
+			if (!$('docSel') || !$('docSel').value) { showError('აირჩიეთ დოკუმენტი.'); return; }
 			var all = document.querySelectorAll('.gen');
 			Array.prototype.forEach.call(all, function (b) { b.disabled = true; });
 			var label = btn.innerHTML;
 			btn.innerHTML = 'მზადდება...';
 			var fd = new FormData();
 			fd.append('action', 'generate');
-			fd.append('docId', btn.getAttribute('data-doc'));
+			fd.append('docId', $('docSel').value);
 			fd.append('type', btn.getAttribute('data-type'));
 			post(fd, '/custom/exchange/docgen.php').then(function (res) {
 				Array.prototype.forEach.call(all, function (b) { b.disabled = false; });

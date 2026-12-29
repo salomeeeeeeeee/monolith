@@ -39,8 +39,8 @@ class PropertyExchange
 	/** After Sales: „გაუქმებული ხელშეკრულება" - აქ ღილაკი არ ჩანს */
 	const AS_CANCEL_STAGE = 'C2:LOSE';
 
-	/** ვის შეუძლია დაწყება (ამჟამად მხოლოდ 3) + ადმინი */
-	const USERS = [3];
+	/** ვის შეუძლია დაწყება (3 და 9) + ადმინი */
+	const USERS = [3, 9];
 	/** I ეტაპი - ჩასათვლელი თანხა */
 	const APPROVERS_1 = [3];
 	/** II ეტაპი - საბოლოო */
@@ -48,6 +48,8 @@ class PropertyExchange
 	/** გადაცვლის შემდეგ ძველი პროდუქტის ფასის გადამოწმება */
 	const PRICE_CHECKERS = [3];
 	const PRICE_WAITING = 'ელოდება გადამოწმებას';
+	/** პროდუქტის „სექტორი" (iblock 14) - ახალი ქონების ფილტრისთვის */
+	const P_SECTOR = '_3BU0JH';
 	const PRICE_OK = 'დადასტურდა';
 	const PRICE_NO = 'უარყოფილია';
 
@@ -103,6 +105,8 @@ class PropertyExchange
 
 	/** ეტაპი 2: დოკუმენტის შაბლონი - Disk-ის ფაილი (b_disk_object.ID). დროებით იგივე, რაც კლიენტის ცვლილებაში */
 	const DOC_ID = 4469;
+	/** ეტაპი 2: Disk-ის საქაღალდე „ხელშეკრულებები" - ჩამოსაშლელში ჩანს მისი ყველა .docx */
+	const DOC_FOLDER = 38;
 	/** ეტაპი 3: BP-ის პარამეტრი (ტიპი: ფაილი) - ატვირთული ხელმოწერილი დოკუმენტი */
 	const BP_DOC_PARAM = 'ExchangeDoc';
 	const SIGNED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
@@ -242,6 +246,7 @@ class PropertyExchange
 			'floor' => \ContractCancel::P_FLOOR, 'number' => \ContractCancel::P_NUMBER, 'totalArea' => \ContractCancel::P_TOTAL_AREA,
 			'livingArea' => \ContractCancel::P_LIVING_AREA, 'balconyArea' => \ContractCancel::P_BALCONY_AREA,
 			'price' => \ContractCancel::P_PRICE, 'kvmPrice' => \ContractCancel::P_KVM_PRICE,
+			'sector' => self::P_SECTOR,
 		];
 		$select = ['ID', 'IBLOCK_ID', 'NAME'];
 		foreach ($codes as $code)
@@ -282,6 +287,7 @@ class PropertyExchange
 				'productType' => $v('productType'),
 				'project' => $v('project'),
 				'block' => $v('block'),
+				'sector' => $v('sector'),
 				'floor' => $v('floor'),
 				'number' => $v('number'),
 				'type' => '',
@@ -924,24 +930,49 @@ class PropertyExchange
 		return ['ok' => true, 'id' => $id];
 	}
 
-	/** ეტაპი 2: შაბლონი (მხოლოდ DOC_ID) */
+	/**
+	 * ეტაპი 2: შაბლონები - Disk-ის საქაღალდის (DOC_FOLDER) ყველა .docx ფაილი.
+	 * group = პროექტი სახელიდან (SALE$GEO$DIGHOMI$ბინა$სახელი.docx), სხვა სახელით - „სხვა".
+	 */
 	public static function docTemplates()
 	{
 		if (!function_exists('cc_parseDocMeta'))
 		{
 			require_once Application::getDocumentRoot() . '/custom/ownerchange/lib_docgen.php';
 		}
-		$row = Application::getConnection()->query('SELECT ID, NAME, FILE_ID FROM b_disk_object WHERE ID = ' . (int)self::DOC_ID)->fetch();
-		if (!$row || (int)$row['FILE_ID'] <= 0)
+		$res = Application::getConnection()->query('SELECT ID, NAME, FILE_ID FROM b_disk_object WHERE PARENT_ID = ' . (int)self::DOC_FOLDER
+			. ' AND TYPE = 3 AND (DELETED_TYPE = 0 OR DELETED_TYPE IS NULL) AND FILE_ID > 0');
+		$out = [];
+		while ($row = $res->fetch())
 		{
-			return [];
+			$name = (string)$row['NAME'];
+			if (!preg_match('/\.docx$/iu', $name))
+			{
+				continue;
+			}
+			$meta = cc_parseDocMeta($name);
+			if ($meta)
+			{
+				$meta['group'] = trim((string)$meta['project']) !== '' ? (string)$meta['project'] : 'სხვა';
+				$meta['info'] = implode(', ', array_filter([(string)$meta['product_type'], (string)$meta['lang_raw'], (string)$meta['sale_type']], 'strlen'));
+			}
+			else
+			{
+				$meta = ['display_name' => $name, 'filter_langs' => [], 'group' => 'სხვა', 'info' => ''];
+			}
+			$meta['ID'] = (int)$row['ID'];
+			$meta['FILE_ID'] = (int)$row['FILE_ID'];
+			$meta['display_name'] = trim(preg_replace('/\.docx$/iu', '', (string)$meta['display_name']));
+			$out[] = $meta;
 		}
-		$meta = cc_parseDocMeta((string)$row['NAME']) ?: ['display_name' => (string)$row['NAME'], 'filter_langs' => []];
-		$meta['ID'] = (int)$row['ID'];
-		$meta['FILE_ID'] = (int)$row['FILE_ID'];
-		$meta['display_name'] = preg_replace('/\.docx?$/iu', '', (string)$meta['display_name']);
+		usort($out, function ($a, $b) {
+			$ga = $a['group'] === 'სხვა' ? 1 : 0;
+			$gb = $b['group'] === 'სხვა' ? 1 : 0;
 
-		return [$meta];
+			return [$ga, $a['group'], $a['display_name'], $a['info']] <=> [$gb, $b['group'], $b['display_name'], $b['info']];
+		});
+
+		return $out;
 	}
 
 	/** ეტაპი 2: დაგენერირებული ფაილი -> „მომზადების" ჩანაწერში; stage „document" (ეტაპი 1 იბლოკება) */
