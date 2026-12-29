@@ -11,7 +11,7 @@
  *   overdue         ვადაგადაცილების მომდევნო დღეს
  *   overdue_weekly  ვადაგადაცილებიდან მე-7, 14, 21, 28 დღეს, სანამ დაფარული არ არის
  *
- * ვალი = დღემდე დამდგარი გადახდები (სია 22) - გადახდილი (სია 23), სრული თანხა.
+ * ვალი = დღემდე დამდგარი გადახდები (სია 22) - გადახდილი (სია 23), სრული თანხა. ვადაგადაცილების SMS მიდის მხოლოდ, თუ ვალი MONOLITH_SMS_MIN_DEBT-ზე მეტია.
  * ენა: 1) კონტაქტის "საკომუნიკაციო ენა (მონოლითი)";  2) ცარიელია - დილის საკომუნიკაციო ენის ველი;
  *      3) ესეც ცარიელია - კლიენტის ნომრით: +995 ქართული, უცხოური ინგლისური.
  *      იგზავნება მხოლოდ MONOLITH_SMS_LANGS-ის ენებზე (ახლა ქართული და ინგლისური); სხვა ენა (რუსული) - ინგლისურად.
@@ -38,6 +38,7 @@ const MONOLITH_SMS_EXPIRE_DAYS  = 2;
 const MONOLITH_SMS_REMIND_DAYS  = 3;
 const MONOLITH_SMS_WEEKLY_DAYS  = [7, 14, 21, 28];
 const MONOLITH_SMS_PAY_DAYS     = 7;        // ყოველკვირეულ SMS-ში "დაფაროთ XX/XX/XXXX" = გაგზავნიდან ამდენი დღე
+const MONOLITH_SMS_MIN_DEBT     = 10;       // ვადაგადაცილების SMS მიდის მხოლოდ ამ თანხაზე ($) მეტ ვალზე
 const MONOLITH_SMS_PAID_STAGES  = ['EXECUTING', 'UC_NSTB3H', 'UC_NJ7A78', 'WON'];   // პირველი გადახდა
 const MONOLITH_SMS_DEBT_STAGES  = ['UC_NJ7A78', 'WON'];                              // გადახდის შეხსენება და ვალი
 
@@ -607,7 +608,7 @@ function monolithSmsCollectDaily($now)
         }
 
         $debt = monolithSmsDebt($schedule, $dealPayments, $today);
-        if ($debt <= 0) {
+        if ($debt <= MONOLITH_SMS_MIN_DEBT) {
             continue;
         }
         if (in_array($yesterday, $dates, true)) {
