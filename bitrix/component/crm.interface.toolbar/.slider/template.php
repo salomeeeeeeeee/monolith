@@ -282,14 +282,14 @@ $deal2       = getDealInfoByIDToolbar2($dealId2, $regNumberField2);
 $newStageId2 = $deal2["STAGE_ID"] ?? "";
 $regNumber2  = trim((string)($deal2[$regNumberField2] ?? ""));
 
-// კლიენტის ცვლილება / ხელშეკრულების გაუქმება — მხოლოდ კატეგორია 2 და მომხმარებელი 3
+// კლიენტის ცვლილება / ხელშეკრულების გაუქმება — მხოლოდ კატეგორია 2 და მომხმარებლები 3 და 9
 $categoryId2    = (int)($deal2["CATEGORY_ID"] ?? 0);
 // CCrmDeal::GetList ყოველთვის არ აბრუნებს CATEGORY_ID-ს — ვიღებთ STAGE_ID-დან (C2:NEW → 2)
 if ($categoryId2 === 0 && preg_match('/^C(\d+):/', $newStageId2, $catMatch2)) {
     $categoryId2 = (int)$catMatch2[1];
 }
 $currentUserId2 = (int)\Bitrix\Main\Engine\CurrentUser::get()->getId();
-$showClientContractBtns2 = ($categoryId2 === 2 && $currentUserId2 === 3);
+$showClientContractBtns2 = ($categoryId2 === 2 && in_array($currentUserId2, [3, 9], true));
 // გრაფიკის რესტრუქტურიზაცია: ყველა After Sales დილზე (კატ. 2), ყველას, ვინც დილს ხედავს
 $showRestructuringBtn2 = ($categoryId2 === 2 && (int)$dealId2 > 0);
 
@@ -425,7 +425,7 @@ if ((int)$dealId2 > 0 && ($url2[4] ?? '') === 'deal' && ($url2[5] ?? '') === 'de
             );
         }
 
-        // კატეგორია 2 + მომხმარებელი 3: კლიენტის ცვლილება / ხელშეკრულების გაუქმება / ქონების გადაცვლა (ყველა ეტაპზე)
+        // კატეგორია 2 + მომხმარებლები 3 და 9: კლიენტის ცვლილება / ხელშეკრულების გაუქმება / ქონების გადაცვლა (ყველა ეტაპზე)
         if (showClientContractBtns2) {
             div.dataset.rendered = "1";
             var ml = div.children.length ? 'margin-left:8px;' : '';
